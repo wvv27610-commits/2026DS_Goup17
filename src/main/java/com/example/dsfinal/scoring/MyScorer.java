@@ -23,12 +23,17 @@ import com.example.dsfinal.model.SearchResult;
  *   L = L_max × （相關連結的 1/d 總和）÷（所有連結的 1/d 總和）
  *
  * 符號說明：
- *   Nₖ、Wₖ  身份字典裡第 k 個關鍵字的出現次數（最長匹配）和權重；NOT 排除詞權重為 not-weight
+ *   Nₖ、Wₖ  身份字典裡第 k 個關鍵字的出現次數（最長匹配）和權重；NOT 排除詞權重為 not-weight；
+ *           負權重關鍵字和查詢詞重疊時（例如搜尋「貓」時的貓咪、貓砂），這次權重視為 0
  *   T       內文總字數（中文以字計、英文以單字計）
  *   n       查詢詞數（OR 群組算一個）
  *   tᵢ、bᵢ  第 i 個查詢詞出現在標題、內文時為 1
  *   a       查詢有 2 個以上的詞且全部出現時為 1
  *   d       連結在連結樹裡的層數（LinkTreeBuilder 建的樹，最多 2 層）
+ *
+ * 排除結果的規則（accept）：
+ *   - Exact：內文沒有完整詞組
+ *   - 查詢詞必須出現：每個查詢詞（OR 群組至少一個詞）都要出現在標題或內文；自動補上的「狗」不算
  *
  * 參數在 application.properties 的 scoring.* 調整。
  */
@@ -66,12 +71,24 @@ public class MyScorer implements ResultScorer {
         return "密度分數 + 查詢分數 + 連結分數，依身份關鍵字權重計算";
     }
 
-    /** Exact：標題、摘要、內文都沒有完整詞組就排除 */
+    /**
+     * 排除結果：
+     *   - Exact：標題、摘要、內文都沒有完整詞組
+     *   - 查詢詞必須出現：任一個查詢詞（OR 群組內的詞都沒有）沒出現在標題或內文
+     * 查詢詞只來自使用者輸入，自動補上的「狗」和身份附加字不受此限。
+     */
     @Override
     public boolean accept(ScoringContext ctx, SearchResult r) {
-        String allText = lower(r.title() + " " + r.snippet() + " " + bodyText(r));
+        String body = bodyText(r);
+        String allText = lower(r.title() + " " + r.snippet() + " " + body);
         for (String phrase : ctx.query().exact()) {
             if (!allText.contains(lower(phrase))) {
+                return false;
+            }
+        }
+        String titleAndBody = r.title() + " " + body;
+        for (List<String> term : ctx.query().groups()) {
+            if (!SearchQuery.groupIn(term, titleAndBody)) {
                 return false;
             }
         }
@@ -105,9 +122,18 @@ public class MyScorer implements ResultScorer {
         return total;
     }
 
-    /** 這次用的字典：身份關鍵字 + 排除詞（權重 0）+ NOT 詞（負權重） */
-    private Map<String, Double> dictionary(ScoringContext ctx) {
+    /**
+     * 這次用的字典：身份關鍵字 + 排除詞（權重 0）+ NOT 詞（負權重）。
+     * 查詢詞優先：負權重關鍵字和查詢詞重疊（其中一個包含另一個）時，這次權重改成 0，
+     * 例如搜尋「貓」時，貓咪、貓砂、貓糧不扣分。NOT 詞是使用者自己要排除的，照樣扣分。
+     */
+    Map<String, Double> dictionary(ScoringContext ctx) {
         Map<String, Double> weights = new LinkedHashMap<>(ctx.profile().keywords());
+        for (Map.Entry<String, Double> entry : weights.entrySet()) {
+            if (entry.getValue() < 0 && overlapsQuery(entry.getKey(), ctx.query())) {
+                entry.setValue(0.0);
+            }
+        }
         for (String stopword : ctx.profile().stopwords()) {
             weights.putIfAbsent(stopword, 0.0);
         }
@@ -115,6 +141,20 @@ public class MyScorer implements ResultScorer {
             weights.put(excluded, notWeight);
         }
         return weights;
+    }
+
+    /** 關鍵字和任一個查詢詞重疊：其中一個包含另一個（不分大小寫） */
+    private static boolean overlapsQuery(String keyword, SearchQuery query) {
+        String k = lower(keyword);
+        for (List<String> group : query.groups()) {
+            for (String term : group) {
+                String t = lower(term);
+                if (!t.isEmpty() && (k.contains(t) || t.contains(k))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ===== Q：查詢分數 =====

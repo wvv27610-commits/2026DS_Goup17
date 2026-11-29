@@ -14,7 +14,7 @@
       "husky": 3, "mixed breed": 3, "dachshund": 3, "pomeranian": 3, "dog": 2, "puppy": 2,
       "puppies": 2, "senior dog": 2, "canine": 2, "dog food": 1, "kibble": 1, "walk": 1,
       "training": 1, "vaccine": 1, "vet": 1, "veterinarian": 1, "spay": 1, "neuter": 1,
-      "grooming": 1, "treat": 1, "adoption": 1, "leash": 1, "cat litter": -2, "kitten": -2,
+      "grooming": 1, "pet grooming": 1, "treat": 1, "adoption": 1, "leash": 1, "cat litter": -2, "kitten": -2,
       "paparazzi": -2
     },
     "stopwords": ["hot dog", "corn dog", "top dog", "dog days", "dog-eat-dog", "sea dog"]
@@ -42,7 +42,7 @@
       "shiba inu": 3, "corgi": 3, "golden retriever": 3, "labrador": 3, "poodle": 3, "chihuahua": 3,
       "husky": 3, "mixed breed": 3, "dachshund": 3, "pomeranian": 3, "dog food": 1, "kibble": 1,
       "walk": 1, "training": 1, "vaccine": 1, "vet": 1, "spay": 1, "neuter": 1,
-      "grooming": 1, "treat": 1, "adoption": 1, "leash": 1, "behavior": 1, "behaviour": 1,
+      "grooming": 1, "pet grooming": 1, "treat": 1, "adoption": 1, "leash": 1, "behavior": 1, "behaviour": 1,
       "breed": 1, "research": 1, "dog": 1, "canine": 1, "discount": -2, "shopping": -2,
       "coupon": -2, "group buy": -2, "paparazzi": -2
     },
