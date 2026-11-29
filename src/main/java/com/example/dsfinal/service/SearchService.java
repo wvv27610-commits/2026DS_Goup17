@@ -3,8 +3,11 @@ package com.example.dsfinal.service;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
@@ -27,11 +30,11 @@ import com.example.dsfinal.scoring.SearchQuery;
 
 /**
  * 搜尋流程：
- *   1. 組出實際要搜尋的字串（加上強制前後綴；身份的前後綴和關鍵字會換成使用者選的語言）
+ *   1. 組出實際要搜尋的字串（加上前後綴；依查詢內容自動補「狗」，見 QueryExpander）
  *   2. 同時向所有已啟用的 SearchProvider 搜尋（帶上語言參數）
  *   3. 同一個網址出現在多個來源就合併成一筆
  *   4. 用使用者選的計分算法、依身份計分（Exact 不符合的排除）
- *   5. 排序：分數高的先 → 原始名次好的先
+ *   5. 排序：分數高的先 → 查詢詞出現在標題的先 → 原始名次好的先
  */
 @Service
 public class SearchService {
@@ -45,6 +48,8 @@ public class SearchService {
     private final LinkTreeBuilder linkTrees;
     private final String globalPrefix;
     private final String globalSuffix;
+    private final Set<String> autoDogWords;
+    private final String dogDictionaryProfile;
 
     public SearchService(List<SearchProvider> providers,
                          Map<String, ResultScorer> scorers,
@@ -54,7 +59,9 @@ public class SearchService {
                          LinkTreeBuilder linkTrees,
                          @Value("${search.scorer:my}") String scorerName,
                          @Value("${search.query-prefix:}") String globalPrefix,
-                         @Value("${search.query-suffix:}") String globalSuffix) {
+                         @Value("${search.query-suffix:}") String globalSuffix,
+                         @Value("${search.auto-dog-words:狗,狗狗,犬,dog,dogs}") String autoDogWords,
+                         @Value("${search.dog-dictionary-profile:pet-owner}") String dogDictionaryProfile) {
         this.providers = providers;
         this.profiles = profiles;
         this.languages = languages;
@@ -62,6 +69,13 @@ public class SearchService {
         this.linkTrees = linkTrees;
         this.globalPrefix = globalPrefix.trim();
         this.globalSuffix = globalSuffix.trim();
+        this.dogDictionaryProfile = dogDictionaryProfile.trim();
+        this.autoDogWords = new HashSet<>();
+        for (String word : autoDogWords.split(",")) {
+            if (!word.isBlank()) {
+                this.autoDogWords.add(word.trim().toLowerCase(Locale.ROOT));
+            }
+        }
 
         if (!scorers.containsKey(scorerName)) {
             throw new IllegalStateException("search.scorer=" + scorerName + " 找不到，可用的有：" + scorers.keySet());
@@ -109,8 +123,8 @@ public class SearchService {
         SearchQuery parsedQuery = SearchQuery.parse(userQuery);
         ScoringContext ctx = new ScoringContext(parsedQuery, profile);
 
-        // 1. 實際送出的查詢會加上前後綴；計分只看使用者輸入的部分
-        String searchedQuery = buildSearchedQuery(userQuery, profile);
+        // 1. 實際送出的查詢會加上前後綴、自動補「狗」；計分只看使用者輸入的部分
+        String searchedQuery = buildSearchedQuery(userQuery, profile, language);
 
         // 2 + 3. 所有來源同時搜尋，並合併重複網址
         List<String> warnings = new ArrayList<>();
@@ -118,7 +132,7 @@ public class SearchService {
 
         // 4 + 5. 計分、排序
         List<SearchResult> results = scoreAndFilter(merged, ctx, scorer);
-        results.sort(rankingOrder());
+        results.sort(rankingOrder(parsedQuery));
 
         return new SearchResponse(results, warnings, searchedQuery, usedScorerId, profile.id(), language.code());
     }
@@ -126,15 +140,30 @@ public class SearchService {
 
     // ===== 1. 組查詢字串 =====
 
-    /** 全域前綴 + 身份前綴 + 使用者輸入 + 身份後綴 + 全域後綴（空的部分略過） */
-    private String buildSearchedQuery(String userQuery, Profile profile) {
+    /** 全域前綴 + （身份前綴 + 使用者輸入 + 身份後綴，經 QueryExpander 調整）+ 全域後綴（空的部分略過） */
+    private String buildSearchedQuery(String userQuery, Profile profile, Language language) {
+        String expanded = QueryExpander.expand(userQuery, profile, autoDogWords, dogWords(language));
         List<String> parts = new ArrayList<>();
-        for (String part : List.of(globalPrefix, profile.queryPrefix(), userQuery, profile.querySuffix(), globalSuffix)) {
+        for (String part : List.of(globalPrefix, expanded, globalSuffix)) {
             if (!part.isBlank()) {
                 parts.add(part.trim());
             }
         }
         return String.join(" ", parts);
+    }
+
+    /**
+     * 狗狗相關關鍵字（提案第 2 節：一般稱呼、犬種）= 通用狗字 + 狗狗字典身份（預設「寵物主人」）裡權重 ≥ 2 的詞。
+     * 固定用同一個身份當字典，不跟著使用者選的身份變，避免「嘔吐」這種健康主題詞被當成狗字。
+     */
+    private Set<String> dogWords(Language language) {
+        Set<String> words = new HashSet<>(autoDogWords);
+        for (Map.Entry<String, Double> entry : profiles.get(dogDictionaryProfile, language.code()).keywords().entrySet()) {
+            if (entry.getValue() >= 2) {
+                words.add(entry.getKey());
+            }
+        }
+        return words;
     }
 
     // ===== 2 + 3. 搜尋並合併 =====
@@ -218,10 +247,13 @@ public class SearchService {
                 .collect(Collectors.toCollection(ArrayList::new));
     }
 
-    /** 分數高的先；同分就照原始名次 */
-    private static Comparator<SearchResult> rankingOrder() {
+    /**
+     * 排序（提案第 2 節第五點）：分數高的先；同分時，查詢詞出現在標題的先；再同分就照搜尋引擎的原始名次。
+     */
+    static Comparator<SearchResult> rankingOrder(SearchQuery query) {
         Comparator<SearchResult> byScore = Comparator.comparingDouble(SearchResult::score).reversed();
+        Comparator<SearchResult> byTitleMatch = Comparator.comparing((SearchResult r) -> !query.anyIn(r.title()));
         Comparator<SearchResult> byOriginalRank = Comparator.comparingInt(SearchResult::rank);
-        return byScore.thenComparing(byOriginalRank);
+        return byScore.thenComparing(byTitleMatch).thenComparing(byOriginalRank);
     }
 }
