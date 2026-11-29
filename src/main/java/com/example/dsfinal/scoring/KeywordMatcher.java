@@ -1,6 +1,5 @@
 package com.example.dsfinal.scoring;
 
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -11,7 +10,7 @@ import java.util.regex.Pattern;
 /**
  * 用「最長匹配」統計字典裡每個詞出現的次數。
  *
- * 從左到右掃描，每個位置先試最長的詞：
+ * 字典存在 KeywordTrie（字典樹）裡。從左到右掃描內文，每個位置沿著 Trie 往下走，取最長的詞：
  *   「黃金獵犬」算一次「黃金獵犬」，不會再拆出「犬」；
  *   「熱狗」若在字典裡（排除詞），就不會被算成「狗」。
  *
@@ -35,48 +34,39 @@ public final class KeywordMatcher {
             return counts;
         }
 
-        // 小寫版本 → 原本的寫法（比對不分大小寫，回傳時用原本的詞）
-        Map<String, String> lowerToOriginal = new HashMap<>();
-        int longest = 0;
-        for (String word : dictionary) {
-            if (!word.isEmpty()) {
-                lowerToOriginal.put(word.toLowerCase(Locale.ROOT), word);
-                longest = Math.max(longest, word.length());
-            }
-        }
-        if (longest == 0) {
+        KeywordTrie trie = new KeywordTrie(dictionary);
+        if (trie.size() == 0) {
             return counts;
         }
 
         String lowerText = text.toLowerCase(Locale.ROOT);
         int i = 0;
         while (i < lowerText.length()) {
-            Match match = longestMatchAt(lowerText, i, longest, lowerToOriginal);
+            Match match = longestMatchAt(trie, lowerText, i);
             if (match == null) {
                 i++;
             } else {
-                counts.merge(lowerToOriginal.get(match.word()), 1, Integer::sum);
+                counts.merge(match.word(), 1, Integer::sum);
                 i += match.length();
             }
         }
         return counts;
     }
 
-    /** 找到的詞，以及它在內文裡實際佔了幾個字（含 s / es） */
+    /** 找到的詞（原本的寫法），以及它在內文裡實際佔了幾個字（含 s / es） */
     private record Match(String word, int length) {
     }
 
-    /** 從位置 start 開始，找字典裡最長、且英文字邊界正確的詞；找不到回傳 null */
-    private static Match longestMatchAt(String text, int start, int longest, Map<String, String> dictionary) {
-        int maxLen = Math.min(longest, text.length() - start);
-        for (int len = maxLen; len >= 1; len--) {
+    /**
+     * 從位置 start 開始，在 Trie 裡找最長、且英文字邊界正確的詞；找不到回傳 null。
+     * Trie 給出所有候選長度（由長到短），第一個邊界正確的就是答案。
+     */
+    private static Match longestMatchAt(KeywordTrie trie, String text, int start) {
+        for (int len : trie.matchLengthsAt(text, start)) {
             String candidate = text.substring(start, start + len);
-            if (!dictionary.containsKey(candidate)) {
-                continue;
-            }
             int length = matchedLength(text, start, candidate);
             if (length > 0) {
-                return new Match(candidate, length);
+                return new Match(trie.original(candidate), length);
             }
         }
         return null;
