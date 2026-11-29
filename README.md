@@ -21,6 +21,7 @@
 11. [連結樹（連結分數 L）](#11-連結樹連結分數-l)
 12. [關鍵字比對（KeywordTrie）](#12-關鍵字比對keywordtrie)
 13. [評分規則（提案第 2 節）](#13-評分規則提案第-2-節)
+14. [內文擷取與 LRU 快取](#14-內文擷取與-lru-快取)
 
 ---
 
@@ -439,4 +440,27 @@ d 是連結在第幾層，第 1 層權重 1、第 2 層權重 1/2。L 一定介�
 **4. 同分規則**（`SearchService.rankingOrder`）
 
 分數高的先；同分時，查詢詞出現在標題的先；再同分就比搜尋引擎的原始名次。
+
+---
+
+## 14. 內文擷取與 LRU 快取
+
+`crawler/HtmlKeywordExtractor.java` 負責下載網頁，取出標題、**主要內文**和連結（提案第 2 節「計算原則」1、2 點）。
+
+**去掉非主要內容**：計算總字數 T 和關鍵字次數之前，先移除：
+
+- 看不到的東西：script、style、iframe、svg…
+- 選單、頁首、頁尾、側欄、表單：`<nav>`、`<footer>`、`<aside>`、`<form>`，以及文章外面的 `<header>`
+- class 或 id 裡有 ad、ads、sponsor、banner、menu、nav、sidebar、footer、cookie、popup、share、social 等**完整的字**的區塊（`top-ad` 會刪，`headline`、`load-more` 不會）
+
+網頁有 `<main>` 或 `<article>` 而且超過 200 字，就只取那一塊。包著 `<main>`/`<article>` 的區塊一定不刪，文章裡的 `<header>`（文章標題）也保留。
+**連結還是從整個網頁取**，選單裡的連結照樣算進連結樹。
+
+**LRU 快取**（`LinkedHashMap`，存取順序）
+
+- 同一個網址只下載一次；好幾個地方同時要同一個網址，也只下載一次
+- 最多記住 `crawler.cache-size` 個網頁（預設 512），超過就丟掉最久沒用的
+- 下載失敗的網頁不放進快取，只暫時記住 `crawler.failure-retry-seconds` 秒（預設 60），避免同一次搜尋裡重複等逾時，時間到會重試
+
+測試在 `HtmlKeywordExtractorTest.java`，用真的 HTML 驗證去選單、頁尾、廣告的結果，以及 LRU 丟掉的順序。
 
