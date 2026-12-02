@@ -22,6 +22,7 @@
 12. [關鍵字比對（KeywordTrie）](#12-關鍵字比對keywordtrie)
 13. [評分規則（提案第 2 節）](#13-評分規則提案第-2-節)
 14. [內文擷取與 LRU 快取](#14-內文擷取與-lru-快取)
+15. [圖片模式](#15-圖片模式)
 
 ---
 
@@ -109,15 +110,17 @@ Windows 的 cmd / PowerShell 用 `mvnw.cmd spring-boot:run`。
 ```
 src/main/java/com/example/dsfinal/
 ├── DsfinalApplication.java            程式入口
-├── controller/SearchController.java   API 入口：/api/search、/api/languages、/api/profiles、/api/groups、/api/scorers
+├── controller/SearchController.java   API 入口：/api/search、/api/images、/api/languages、/api/profiles、/api/groups、/api/scorers
 ├── service/
 │   ├── SearchService.java               流程：組查詢 → 搜尋 → 合併 → 計分 → 排序
-│   └── QueryExpander.java               自動補「狗」（第 13 節）
+│   ├── QueryExpander.java               自動補「狗」（第 13 節）
+│   └── ImageSearchService.java          圖片搜尋流程（第 15 節）
 ├── provider/                          ★ 搜尋來源
 │   ├── SearchProvider.java              接口（所有來源都要實作它）
 │   ├── SerpApiGoogleProvider.java       Google（透過 SerpApi）
 │   ├── BraveSearchProvider.java         Brave
-│   └── TavilySearchProvider.java        Tavily
+│   ├── TavilySearchProvider.java        Tavily
+│   └── SerpApiImageProvider.java        Google 圖片（第 15 節，不參與網頁搜尋的合併和計分）
 ├── scoring/                           ★ 計分算法
 │   ├── ResultScorer.java                接口
 │   ├── MyScorer.java                    Goo狗 評分公式（id：my）← 你自己的算法寫這裡
@@ -135,7 +138,7 @@ src/main/java/com/example/dsfinal/
 │   └── LinkTree.java、LinkNode.java     連結樹的資料結構
 ├── profile/                           身份（Profile、ProfileGroup、ProfileRegistry、ProfileLocalizer）
 ├── language/                          語言（Language、LanguageRegistry）
-└── model/                             資料格式（SearchResult、SearchResponse、ScorerInfo）
+└── model/                             資料格式（SearchResult、SearchResponse、ScorerInfo、ImageResult、ImageResponse）
 
 src/main/resources/
 ├── application.properties             設定檔
@@ -515,3 +518,31 @@ d 是連結在第幾層，第 1 層權重 1、第 2 層權重 1/2。L 一定介�
 
 測試在 `HtmlKeywordExtractorTest.java`，用真的 HTML 驗證去選單、頁尾、廣告的結果，以及 LRU 丟掉的順序。
 
+---
+
+## 15. 圖片模式
+
+搜尋框下方有「**網頁 / 圖片**」兩個分頁（像 Google）。切到「圖片」就會搜 Google 圖片，結果是一格一格的縮圖；**點一張**會開預覽視窗：
+
+- 大圖（先顯示縮圖，原圖載好再換上；原圖載不進來會提示，因為有些網站不讓外部引用圖片）
+- 標題、來源網站、圖片尺寸
+- 「前往網頁」（圖片所在的頁面）、「檢視原圖」兩個連結
+- 左右箭頭或鍵盤 ← → 切換上一張／下一張，`Esc` 或點旁邊的黑色區域關閉
+
+目前在哪個分頁會記在網址 `?mode=images`；切換分頁、身份、語言時，搜尋框有字就會用新的設定重新搜尋。
+
+**需要 `SERPAPI_KEY`**（用 SerpApi 的 `google_images`，和網頁搜尋同一把 key，**每搜一次圖片也用掉 1 次額度**）。沒設定 key 時，圖片分頁會顯示「圖片搜尋需要 SERPAPI_KEY」，網頁搜尋不受影響。
+
+**怎麼運作**
+
+1. 查詢字串的處理和網頁搜尋**一樣**：加上身份的附加字、自動補「狗」（第 13 節）。例如「寵物主人」身份搜「柴犬」，實際送出的是 `柴犬 狗 飼養`，網頁上方會顯示這行
+2. `provider/SerpApiImageProvider.java` 呼叫 SerpApi，帶上語言的 `hl`、`gl`（和網頁搜尋一樣設定在 `languages.json`），把結果轉成 `ImageResult`（縮圖、原圖、標題、來源網站、所在網頁、尺寸）
+3. **不重新排序、不計分**：圖片沒有內文可以算，所以照 Google 圖片的順序顯示，「計分算法」選單在圖片分頁會隱藏
+
+**API**：`GET /api/images?q=關鍵字&profile=身份id&lang=語言` → `{"results": [{"title", "thumbnail", "original", "pageUrl", "source", "width", "height", "rank"}, ...], "searchedQuery": "...", ...}`。沒有 key 回 503、搜尋失敗回 502，內容都是 `{"error": "原因"}`。
+
+**設定**（`application.properties`）：`search.image-results`，最多顯示幾張圖片（預設 40）。
+
+**一般的網頁結果**：如果 SerpApi 的結果本來就附了縮圖，網頁分頁會在右邊顯示小縮圖；沒附就跟以前一樣。這不會多呼叫任何 API。
+
+測試在 `SerpApiImageProviderTest.java`，用假的 SerpApi JSON 驗證欄位對應、缺欄位的處理、數量上限和「沒有結果不算錯誤」。
