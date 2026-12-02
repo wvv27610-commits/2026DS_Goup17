@@ -15,6 +15,7 @@ import com.example.dsfinal.model.ScorerInfo;
 import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileGroup;
 import com.example.dsfinal.profile.ProfileRegistry;
+import com.example.dsfinal.service.ImageSearchService;
 import com.example.dsfinal.service.SearchService;
 
 /**
@@ -27,16 +28,23 @@ import com.example.dsfinal.service.SearchService;
  *                                          → {"results": [...], "warnings": [...], "searchedQuery": "...",
  *                                             "scorer": "...", "profile": "...", "language": "..."}
  *                                            全部來源都失敗時回傳 {"error": "原因"}
+ *   GET /api/images?q=關鍵字&profile=身份id&lang=語言
+ *                                          → {"results": [{"title", "thumbnail", "original", "pageUrl", "source",
+ *                                             "width", "height", "rank"}, ...], "searchedQuery": "...", ...}
+ *                                            沒設定 SERPAPI_KEY 回傳 503，搜尋失敗回傳 502，都是 {"error": "原因"}
  */
 @RestController
 public class SearchController {
 
     private final SearchService searchService;
+    private final ImageSearchService imageSearchService;
     private final ProfileRegistry profiles;
     private final LanguageRegistry languages;
 
-    public SearchController(SearchService searchService, ProfileRegistry profiles, LanguageRegistry languages) {
+    public SearchController(SearchService searchService, ImageSearchService imageSearchService,
+                            ProfileRegistry profiles, LanguageRegistry languages) {
         this.searchService = searchService;
+        this.imageSearchService = imageSearchService;
         this.profiles = profiles;
         this.languages = languages;
     }
@@ -75,6 +83,23 @@ public class SearchController {
         } catch (Exception e) {
             Map<String, String> error = Map.of("error", String.valueOf(e.getMessage()));
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(error);
+        }
+    }
+
+    @GetMapping("/api/images")
+    public ResponseEntity<?> images(@RequestParam(name = "q", defaultValue = "") String query,
+                                    @RequestParam(name = "profile", required = false) String profileId,
+                                    @RequestParam(name = "lang", required = false) String languageCode) {
+        if (!imageSearchService.isEnabled()) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "圖片搜尋需要 SERPAPI_KEY（見 .env.example）"));
+        }
+        try {
+            return ResponseEntity.ok(imageSearchService.search(query, profileId, languageCode));
+        } catch (Exception e) {
+            // 連線失敗的訊息裡可能帶著網址（含 api_key），回給瀏覽器前先遮掉
+            String message = String.valueOf(e.getMessage()).replaceAll("api_key=[^&\\s\"]+", "api_key=***");
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", message));
         }
     }
 }

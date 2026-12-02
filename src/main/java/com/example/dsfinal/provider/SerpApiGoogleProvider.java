@@ -83,7 +83,8 @@ public class SerpApiGoogleProvider implements SearchProvider {
                             text(item.get("link")),
                             text(item.get("snippet")),
                             name(),
-                            rank++));
+                            rank++,
+                            text(item.get("thumbnail"))));   // 有些結果 SerpApi 會附縮圖，沒有就是空字串
                 }
             }
         }

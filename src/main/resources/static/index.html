@@ -17,9 +17,13 @@
       <input type="search" id="q" name="q" data-i18n-placeholder="searchPlaceholder" placeholder="輸入關鍵字…" autocomplete="off" autofocus>
       <button type="submit" data-i18n="searchButton">搜尋</button>
     </form>
+    <div class="mode-tabs" id="mode-tabs" role="tablist" data-i18n-aria-label="tabsLabel" aria-label="搜尋類型">
+      <button type="button" class="mode-tab active" role="tab" aria-selected="true" data-mode="web" data-i18n="tabWeb">網頁</button>
+      <button type="button" class="mode-tab" role="tab" aria-selected="false" data-mode="images" data-i18n="tabImages">圖片</button>
+    </div>
     <div id="profiles" class="profiles" role="radiogroup" data-i18n-aria-label="profilesLabel" aria-label="搜尋身份"></div>
     <div id="profile-desc" class="profile-desc"></div>
-    <div class="scorer-picker">
+    <div class="scorer-picker" id="scorer-picker">
       <label for="scorer" data-i18n="scorerLabel">計分算法</label>
       <select id="scorer"></select>
       <span id="scorer-desc" class="scorer-desc"></span>
@@ -27,6 +31,25 @@
     <div id="status"></div>
     <div id="results"></div>
   </main>
+
+  <div id="lightbox" class="lightbox" hidden>
+    <div class="lightbox-backdrop" data-close="1"></div>
+    <div class="lightbox-panel" role="dialog" aria-modal="true" data-i18n-aria-label="lightboxLabel" aria-label="圖片預覽">
+      <button type="button" class="lightbox-close" id="lightbox-close" data-i18n-aria-label="lightboxClose" aria-label="關閉">×</button>
+      <button type="button" class="lightbox-nav prev" id="lightbox-prev" data-i18n-aria-label="lightboxPrev" aria-label="上一張">‹</button>
+      <button type="button" class="lightbox-nav next" id="lightbox-next" data-i18n-aria-label="lightboxNext" aria-label="下一張">›</button>
+      <div class="lightbox-stage"><img id="lightbox-img" alt="" referrerpolicy="no-referrer"></div>
+      <div class="lightbox-info">
+        <div id="lightbox-title" class="lightbox-title"></div>
+        <div id="lightbox-meta" class="lightbox-meta"></div>
+        <div id="lightbox-note" class="lightbox-note"></div>
+        <div class="lightbox-actions">
+          <a id="lightbox-page" target="_blank" rel="noopener noreferrer" data-i18n="openPage">前往網頁</a>
+          <a id="lightbox-original" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" data-i18n="openOriginal">檢視原圖</a>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script src="/js/app.js"></script>
 </body>

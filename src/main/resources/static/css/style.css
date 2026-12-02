@@ -201,3 +201,158 @@ body:not(.has-results) .lang-picker { position: absolute; top: 16px; right: 16px
 }
 .tree-tag.related { border-color: var(--accent); color: var(--accent); }
 .tree-tag.counts { color: #15803d; }
+
+/* ===== 搜尋類型（網頁／圖片）===== */
+.mode-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 14px 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.mode-tab {
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px 8px 0 0;
+  padding: 8px 18px;
+  font-size: .95rem;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+}
+.mode-tab:hover { color: var(--text); filter: none; }
+.mode-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+/* 圖片分頁不用計分算法 */
+body.mode-images .scorer-picker { display: none; }
+
+/* ===== 網頁結果的縮圖（搜尋來源有附才顯示）===== */
+.result.has-thumb { display: flex; gap: 14px; align-items: flex-start; }
+.result-main { flex: 1; min-width: 0; }
+.result-thumb {
+  flex: 0 0 auto;
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+@media (max-width: 520px) {
+  .result-thumb { width: 72px; height: 72px; }
+}
+
+/* ===== 圖片格子 ===== */
+.image-grid {
+  /* 圖片分頁比文字結果需要更寬的版面：置中、最寬 1100px */
+  width: min(1100px, 96vw);
+  margin-left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+  padding-bottom: 32px;
+}
+.image-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  text-align: left;
+  cursor: zoom-in;
+}
+.image-tile:hover { border-color: var(--accent); filter: none; }
+.image-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.image-tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: var(--bg);
+}
+.image-caption {
+  padding: 6px 10px;
+  font-size: .78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.image-tile.broken { display: none; }
+@media (max-width: 520px) {
+  .image-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+}
+
+/* ===== 圖片預覽（Lightbox）===== */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lightbox[hidden] { display: none; }
+.lightbox-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .78); }
+.lightbox-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(1000px, 94vw);
+  max-height: 94vh;
+  background: var(--card);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .4);
+}
+.lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111;
+}
+.lightbox-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+.lightbox-info { padding: 12px 18px 16px; }
+.lightbox-title { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.lightbox-meta, .lightbox-note { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+.lightbox-note { color: #b45309; }
+.lightbox-note:empty, .lightbox-meta:empty { display: none; }
+.lightbox-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.lightbox-actions a {
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-size: .9rem;
+  text-decoration: none;
+}
+.lightbox-actions a:first-child { background: var(--accent); color: #fff; }
+.lightbox-actions a:hover { filter: brightness(1.08); }
+.lightbox-actions a[hidden] { display: none; }
+.lightbox-close, .lightbox-nav {
+  position: absolute;
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 1.6rem;
+  line-height: 1;
+  background: rgba(0, 0, 0, .55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lightbox-close { top: 10px; right: 10px; }
+.lightbox-nav { top: calc(50% - 60px); }
+.lightbox-nav.prev { left: 10px; }
+.lightbox-nav.next { right: 10px; }
+.lightbox-nav:disabled { opacity: .3; cursor: default; }
+body.lightbox-open { overflow: hidden; }

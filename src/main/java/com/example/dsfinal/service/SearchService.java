@@ -141,7 +141,7 @@ public class SearchService {
     // ===== 1. 組查詢字串 =====
 
     /** 全域前綴 + （身份前綴 + 使用者輸入 + 身份後綴，經 QueryExpander 調整）+ 全域後綴（空的部分略過） */
-    private String buildSearchedQuery(String userQuery, Profile profile, Language language) {
+    String buildSearchedQuery(String userQuery, Profile profile, Language language) {
         String expanded = QueryExpander.expand(userQuery, profile, autoDogWords, dogWords(language));
         List<String> parts = new ArrayList<>();
         for (String part : List.of(globalPrefix, expanded, globalSuffix)) {
@@ -223,7 +223,8 @@ public class SearchService {
         }
         String longerSnippet = b.snippet().length() > a.snippet().length() ? b.snippet() : a.snippet();
         int bestRank = Math.min(a.rank(), b.rank());
-        return new SearchResult(a.title(), a.url(), longerSnippet, sources, bestRank, 0, null);
+        String thumbnail = a.thumbnail().isEmpty() ? b.thumbnail() : a.thumbnail();
+        return new SearchResult(a.title(), a.url(), longerSnippet, sources, bestRank, 0, null, thumbnail);
     }
 
     /** 比對用：忽略 http/https、www、結尾的 / */

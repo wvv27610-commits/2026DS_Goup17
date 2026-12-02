@@ -14,6 +14,16 @@ const profileDescEl = document.getElementById('profile-desc');
 const scorerSelect = document.getElementById('scorer');
 const scorerDescEl = document.getElementById('scorer-desc');
 const langSelect = document.getElementById('lang');
+const modeTabsEl = document.getElementById('mode-tabs');
+const lightboxEl = document.getElementById('lightbox');
+const lightboxImg = document.getElementById('lightbox-img');
+const lightboxTitle = document.getElementById('lightbox-title');
+const lightboxMeta = document.getElementById('lightbox-meta');
+const lightboxNote = document.getElementById('lightbox-note');
+const lightboxPage = document.getElementById('lightbox-page');
+const lightboxOriginal = document.getElementById('lightbox-original');
+const lightboxPrev = document.getElementById('lightbox-prev');
+const lightboxNext = document.getElementById('lightbox-next');
 
 // ===== 狀態 =====
 const params = new URLSearchParams(location.search);
@@ -32,6 +42,13 @@ let currentProfileId = params.get('profile');
 // 計分算法清單由後端 /api/scorers 提供（所有 @Component 的 ResultScorer），預設的排第一個
 let scorers = [];
 let currentScorerId = params.get('scorer');
+// 搜尋類型：web（網頁，預設）或 images（圖片）
+let currentMode = params.get('mode') === 'images' ? 'images' : 'web';
+// 每次搜尋加 1：慢回來的舊結果（例如搜尋途中切換分頁）不要蓋掉新的
+let searchSeq = 0;
+// 目前圖片分頁的結果，和預覽視窗正在看第幾張
+let imageResults = [];
+let lightboxIndex = -1;
 
 // ===== 小工具 =====
 function escapeHtml(value) {
@@ -49,6 +66,14 @@ function truncateText(value, maxLength) {
 function t(key, vars = {}) {
   const template = messages[key] ?? fallbackMessages[key] ?? key;
   return String(template).replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? '');
+}
+
+/** 只放行 http(s) 網址（allowData 時也放行 data:image 內嵌圖），其他一律回傳空字串，避免 javascript: 之類的網址 */
+function safeUrl(value, { allowData = false } = {}) {
+  const url = String(value ?? '').trim();
+  if (/^https?:\/\//i.test(url)) return url;
+  if (allowData && /^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$/i.test(url)) return url;
+  return '';
 }
 
 function currentProfile() {
@@ -76,6 +101,7 @@ function updateUrl() {
   if (currentProfileId) next.set('profile', currentProfileId);
   if (currentScorerId) next.set('scorer', currentScorerId);
   if (currentLang) next.set('lang', currentLang);
+  if (currentMode === 'images') next.set('mode', 'images');
   history.replaceState(null, '', '?' + next.toString());
 }
 
@@ -230,6 +256,9 @@ function searchAgainOrClear() {
 }
 
 function clearResults() {
+  searchSeq++;
+  closeLightbox();
+  imageResults = [];
   document.body.classList.remove('has-results');
   statusEl.textContent = '';
   resultsEl.innerHTML = '';
@@ -266,6 +295,11 @@ function onScorerChange() {
 
 // ===== 搜尋 =====
 async function doSearch(q) {
+  if (currentMode === 'images') {
+    return doImageSearch(q);
+  }
+  const seq = ++searchSeq;
+  closeLightbox();
   document.body.classList.add('has-results');
   const profile = currentProfile();
   const scorer = currentScorer();
@@ -277,9 +311,11 @@ async function doSearch(q) {
 
   try {
     const data = await fetchSearch(q);
+    if (seq !== searchSeq) return;
     statusEl.textContent = buildStatusText(q, data);
     resultsEl.innerHTML = data.results.map(renderResult).join('');
   } catch (err) {
+    if (seq !== searchSeq) return;
     statusEl.textContent = t('searchFailed', { message: err.message });
   }
 }
@@ -312,8 +348,14 @@ function buildStatusText(q, { results, warnings, searchedQuery }) {
 }
 
 function renderResult(r) {
+  // 搜尋來源（SerpApi）有附縮圖才顯示，不會另外去抓
+  const thumb = safeUrl(r.thumbnail, { allowData: true });
+  const thumbHtml = thumb
+    ? `<img class="result-thumb" src="${escapeHtml(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+    : '';
   return `
-    <div class="result">
+    <div class="result${thumb ? ' has-thumb' : ''}">
+      <div class="result-main">
       <a href="${escapeHtml(r.url)}" title="${escapeHtml(r.title)}" target="_blank" rel="noopener">
         ${escapeHtml(truncateText(r.title, MAX_TITLE_LENGTH))}
       </a>
@@ -323,7 +365,170 @@ function renderResult(r) {
         score: ${Number(r.score).toFixed(2)} · ${escapeHtml(t('resultSources'))}: ${escapeHtml(r.sources.join(', '))} · ${escapeHtml(t('resultRank'))}: ${r.rank}
       </div>
       ${renderLinkTree(r.linkTree)}
+      </div>
+      ${thumbHtml}
     </div>`;
+}
+
+// ===== 搜尋類型（網頁／圖片）=====
+function renderModeTabs() {
+  document.body.classList.toggle('mode-images', currentMode === 'images');
+  modeTabsEl.querySelectorAll('.mode-tab').forEach(tab => {
+    const active = tab.dataset.mode === currentMode;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+}
+
+function onModeClick(event) {
+  const tab = event.target.closest('.mode-tab');
+  if (!tab || tab.dataset.mode === currentMode) return;
+
+  currentMode = tab.dataset.mode;
+  renderModeTabs();
+  updateUrl();
+  searchAgainOrClear();
+}
+
+// ===== 圖片搜尋 =====
+async function doImageSearch(q) {
+  const seq = ++searchSeq;
+  closeLightbox();
+  document.body.classList.add('has-results');
+  const profile = currentProfile();
+  statusEl.textContent = t('searchingImages', { profile: profile ? profile.name : t('defaultName') });
+  resultsEl.innerHTML = '';
+  imageResults = [];
+
+  try {
+    const data = await fetchImages(q);
+    if (seq !== searchSeq) return;
+    // 沒有可顯示的圖（網址不是 http(s) 也不是內嵌圖）就略過
+    imageResults = (data.results || []).filter(r =>
+      safeUrl(r.thumbnail, { allowData: true }) || safeUrl(r.original));
+    let text = imageResults.length
+      ? t('foundImages', { count: imageResults.length, q })
+      : t('notFoundImages', { q });
+    if (data.searchedQuery && data.searchedQuery !== q) {
+      text += t('actualQuery', { query: data.searchedQuery });
+    }
+    statusEl.textContent = text;
+    resultsEl.innerHTML = imageResults.length
+      ? `<div class="image-grid">${imageResults.map(renderImageTile).join('')}</div>`
+      : '';
+  } catch (err) {
+    if (seq !== searchSeq) return;
+    statusEl.textContent = t('imageSearchFailed', { message: err.message });
+  }
+}
+
+async function fetchImages(q) {
+  let url = '/api/images?q=' + encodeURIComponent(q);
+  if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
+  if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'HTTP ' + res.status);
+  }
+  return res.json();
+}
+
+function renderImageTile(r, index) {
+  const thumb = safeUrl(r.thumbnail, { allowData: true }) || safeUrl(r.original);
+  const caption = r.source || r.title || '';
+  return `
+    <button type="button" class="image-tile" data-index="${index}" title="${escapeHtml(r.title)}">
+      <img src="${escapeHtml(thumb)}" alt="${escapeHtml(r.title)}" loading="lazy" referrerpolicy="no-referrer">
+      <span class="image-caption">${escapeHtml(truncateText(caption, 40))}</span>
+    </button>`;
+}
+
+/** 點格子 → 開預覽；縮圖載不進來（網站擋外連等）就把那格藏起來 */
+function onResultsClick(event) {
+  const tile = event.target.closest('.image-tile');
+  if (tile) openLightbox(Number(tile.dataset.index));
+}
+
+function onImageError(event) {
+  const img = event.target;
+  if (img.matches('.image-tile img')) img.closest('.image-tile').classList.add('broken');
+  if (img.matches('.result-thumb')) img.remove();
+}
+
+// ===== 圖片預覽（Lightbox）=====
+function openLightbox(index) {
+  const r = imageResults[index];
+  if (!r) return;
+  lightboxIndex = index;
+
+  const thumb = safeUrl(r.thumbnail, { allowData: true });
+  const original = safeUrl(r.original);
+  const pageUrl = safeUrl(r.pageUrl);
+
+  // 先放縮圖（馬上有畫面），原圖在背景載入，載好才換上；載不進來就留著縮圖並提示
+  lightboxImg.src = thumb || original;
+  lightboxImg.alt = r.title || '';
+  lightboxNote.textContent = '';
+  if (original && original !== thumb) {
+    const loader = new Image();
+    loader.referrerPolicy = 'no-referrer';
+    loader.onload = () => { if (lightboxIndex === index) lightboxImg.src = original; };
+    loader.onerror = () => { if (lightboxIndex === index) lightboxNote.textContent = t('originalFailed'); };
+    loader.src = original;
+  }
+
+  lightboxTitle.textContent = r.title || '';
+  const meta = [];
+  if (r.source) meta.push(t('imageSource', { source: r.source }));
+  if (r.width && r.height) meta.push(t('imageSize', { w: r.width, h: r.height }));
+  lightboxMeta.textContent = meta.join(' · ');
+
+  setLink(lightboxPage, pageUrl);
+  setLink(lightboxOriginal, original);
+  lightboxPrev.disabled = index <= 0;
+  lightboxNext.disabled = index >= imageResults.length - 1;
+
+  lightboxEl.hidden = false;
+  document.body.classList.add('lightbox-open');
+  document.getElementById('lightbox-close').focus();
+}
+
+function setLink(anchor, url) {
+  if (url) {
+    anchor.href = url;
+    anchor.hidden = false;
+  } else {
+    anchor.removeAttribute('href');
+    anchor.hidden = true;
+  }
+}
+
+function closeLightbox() {
+  lightboxIndex = -1;
+  lightboxEl.hidden = true;
+  lightboxImg.removeAttribute('src');
+  document.body.classList.remove('lightbox-open');
+}
+
+function stepLightbox(delta) {
+  const next = lightboxIndex + delta;
+  if (lightboxIndex >= 0 && next >= 0 && next < imageResults.length) openLightbox(next);
+}
+
+function onLightboxClick(event) {
+  const id = event.target.id;
+  if (event.target.dataset.close || id === 'lightbox-close') closeLightbox();
+  else if (id === 'lightbox-prev') stepLightbox(-1);
+  else if (id === 'lightbox-next') stepLightbox(1);
+}
+
+function onKeydown(event) {
+  if (lightboxEl.hidden) return;
+  if (event.key === 'Escape') closeLightbox();
+  else if (event.key === 'ArrowLeft') stepLightbox(-1);
+  else if (event.key === 'ArrowRight') stepLightbox(1);
 }
 
 // ===== 連結樹 =====
@@ -397,6 +602,11 @@ form.addEventListener('submit', onSubmit);
 profilesEl.addEventListener('click', onProfileClick);
 scorerSelect.addEventListener('change', onScorerChange);
 langSelect.addEventListener('change', onLanguageChange);
+modeTabsEl.addEventListener('click', onModeClick);
+resultsEl.addEventListener('click', onResultsClick);
+resultsEl.addEventListener('error', onImageError, true);   // error 事件不會往上傳，要用 capture
+lightboxEl.addEventListener('click', onLightboxClick);
+document.addEventListener('keydown', onKeydown);
 
 // 先決定語言，再載入介面文字、身份和計分算法；網址有 ?q=xxx 時再自動搜尋
 async function start() {
@@ -405,6 +615,7 @@ async function start() {
   renderProfiles();
   pickInitialScorer();
   renderScorers();
+  renderModeTabs();
 
   const initialQuery = params.get('q');
   if (initialQuery) {
