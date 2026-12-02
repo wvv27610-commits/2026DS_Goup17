@@ -1,6 +1,6 @@
 # goo狗 搜尋狗專案
 
-輸入關鍵字 → 向搜尋服務（Google、Brave…）拿結果 → 用**自己寫的計分算法**重新排序 → 顯示在網頁上。
+輸入關鍵字 → 向搜尋服務（Google、Brave、Tavily…）拿結果 → 用**自己寫的計分算法**重新排序 → 顯示在網頁上。
 
 不需要開瀏覽器自動化，全部透過 API 取得結果。
 
@@ -38,7 +38,7 @@ Maven 不用另外裝，專案裡的 `mvnw` 會自動處理。
 ## 2. 申請 API key
 
 API key 是搜尋服務給你的一串「通行密碼」，程式用它去拿搜尋結果。
-**兩個選一個就能用**，推薦先用 SerpApi。
+**三個至少選一個就能用**（可以同時開好幾個），推薦先用 SerpApi。
 
 ### SerpApi（Google 搜尋結果）— 推薦
 
@@ -48,11 +48,17 @@ API key 是搜尋服務給你的一串「通行密碼」，程式用它去拿搜
 
 免費方案每月有固定搜尋次數，每搜尋一次用掉 1 次，剩餘次數在 Dashboard 看得到。
 
-### Brave Search API（選用，第二個來源）
+### Brave Search API（選用）
 
 1. 到 <https://brave.com/search/api/> 註冊
 2. 選免費方案（可能要填信用卡驗證，免費方案不會扣款）
 3. 在 Dashboard 的 **API Keys** 建立並複製 key
+
+### Tavily Search API（選用）
+
+1. 到 <https://tavily.com> 註冊
+2. 免費方案每月有固定額度（程式用 `basic` 搜尋，每次用掉 1 點）
+3. 登入後在 Dashboard 複製 **API key**
 
 ---
 
@@ -65,6 +71,7 @@ API key 是搜尋服務給你的一串「通行密碼」，程式用它去拿搜
    ```
    SERPAPI_KEY=你複製的那串key
    BRAVE_API_KEY=
+   TAVILY_API_KEY=
    ```
 
    沒申請的就留空，程式會自動略過那個來源。
@@ -89,6 +96,9 @@ API key 是搜尋服務給你的一串「通行密碼」，程式用它去拿搜
 
 Windows 的 cmd / PowerShell 用 `mvnw.cmd spring-boot:run`。
 
+> macOS / Linux 如果 `./mvnw` 顯示 **Permission denied**（`mvnw` 沒有可執行權限），改用 `sh ./mvnw spring-boot:run`，
+> 或先執行一次 `chmod +x mvnw`。
+
 看到 `Started DsfinalApplication` 後，用瀏覽器打開 <http://localhost:8080> 就可以搜尋了。
 每筆結果下方會顯示 `score`、`來源`、`原名次`。
 
@@ -98,30 +108,55 @@ Windows 的 cmd / PowerShell 用 `mvnw.cmd spring-boot:run`。
 
 ```
 src/main/java/com/example/dsfinal/
-├── controller/SearchController.java   網址 /api/search 的入口
-├── service/SearchService.java         流程：搜尋 → 合併 → 計分 → 排序
+├── DsfinalApplication.java            程式入口
+├── controller/SearchController.java   API 入口：/api/search、/api/languages、/api/profiles、/api/groups、/api/scorers
+├── service/
+│   ├── SearchService.java               流程：組查詢 → 搜尋 → 合併 → 計分 → 排序
+│   └── QueryExpander.java               自動補「狗」（第 13 節）
 ├── provider/                          ★ 搜尋來源
 │   ├── SearchProvider.java              接口（所有來源都要實作它）
 │   ├── SerpApiGoogleProvider.java       Google（透過 SerpApi）
-│   └── BraveSearchProvider.java         Brave
+│   ├── BraveSearchProvider.java         Brave
+│   └── TavilySearchProvider.java        Tavily
 ├── scoring/                           ★ 計分算法
 │   ├── ResultScorer.java                接口
-│   ├── MyScorer.java                    ← 你自己的算法寫這裡
-│   ├── DefaultScorer.java               簡單版算法
+│   ├── MyScorer.java                    Goo狗 評分公式（id：my）← 你自己的算法寫這裡
+│   ├── DefaultScorer.java               簡單版（id：default）
+│   ├── WeightScorer.java                只算密度分數 D（id：Weight）
+│   ├── EmptyScorer.java                 不計分（id：Empty）
+│   ├── KeywordTrie.java                 關鍵字字典樹（第 12 節）
+│   ├── KeywordMatcher.java              用 Trie 數關鍵字出現幾次
+│   ├── SearchQuery.java                 拆查詢語法（空白、OR、"詞組"、-排除）
+│   ├── ScoringContext.java              計分時拿到的資料（查詢 + 身份）
 │   └── TextUtil.java                    小工具（算關鍵字出現次數）
-└── model/                             資料格式（SearchResult、SearchResponse）
+├── crawler/                           下載網頁
+│   ├── HtmlKeywordExtractor.java        下載網頁、取主要內文和連結、LRU 快取（第 14 節）
+│   ├── LinkTreeBuilder.java             用 BFS 建連結樹（第 11 節）
+│   └── LinkTree.java、LinkNode.java     連結樹的資料結構
+├── profile/                           身份（Profile、ProfileGroup、ProfileRegistry、ProfileLocalizer）
+├── language/                          語言（Language、LanguageRegistry）
+└── model/                             資料格式（SearchResult、SearchResponse、ScorerInfo）
 
 src/main/resources/
 ├── application.properties             設定檔
-└── static/                            網頁（index.html、app.js、style.css）
+├── profiles.json、profiles.en.json    身份和關鍵字權重（中文／英文）
+├── languages.json                     支援的語言
+└── static/                            網頁
+    ├── index.html
+    ├── js/app.js
+    ├── css/style.css
+    └── i18n/zh-TW.json、en.json         網頁上的文字
+
+src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scoring、service）
 ```
 
 搜尋流程：
 
-1. 所有有設定 key 的來源**同時**搜尋
-2. 同一個網址出現在多個來源 → **合併成一筆**
-3. 用計分算法幫每一筆算分數
-4. 分數高的排前面
+1. 組出實際要搜尋的字串：身份的附加字、自動補「狗」（第 13 節）
+2. 所有有設定 key 的來源**同時**搜尋
+3. 同一個網址出現在多個來源 → **合併成一筆**
+4. 下載每個網頁的內文，用計分算法幫每一筆算分數（不符合規則的會被排除）
+5. 分數高的排前面，同分時依第 13 節的同分規則
 
 某個來源失敗時，網頁會顯示警告，其他來源的結果照常顯示。
 
@@ -129,13 +164,16 @@ src/main/resources/
 
 ## 6. 修改計分算法
 
-打開 [`scoring/MyScorer.java`](src/main/java/com/example/dsfinal/scoring/MyScorer.java)，改 `score()` 方法。存檔後重新搜尋就會看到新的排序。
+打開 [`scoring/MyScorer.java`](src/main/java/com/example/dsfinal/scoring/MyScorer.java)，改 `score()`（算分數）和 `accept()`（要不要排除）。存檔後重新搜尋就會看到新的排序。
 
-在 `score()` 裡可以用的資料：
+在 `score(ScoringContext ctx, SearchResult r)` 裡可以用的資料：
 
 | 寫法 | 意思 |
 |---|---|
-| `query` | 使用者輸入的關鍵字 |
+| `ctx.query().raw()` | 使用者輸入的原始關鍵字 |
+| `ctx.query().groups()` | 查詢詞群組（空白 = 各自一組，OR 的詞放同一組） |
+| `ctx.query().exact()`、`ctx.query().not()` | `"詞組"`、`-排除詞` |
+| `ctx.profile()` | 使用者選的身份（`keywords()` 關鍵字權重、`stopwords()` 排除詞） |
 | `r.title()` | 標題 |
 | `r.snippet()` | 摘要 |
 | `r.url()` | 網址 |
@@ -143,26 +181,36 @@ src/main/resources/
 | `r.rank()` | 在原本搜尋引擎的名次（1 = 第一名） |
 | `TextUtil.count(文字, 關鍵字)` | 關鍵字在文字裡出現幾次 |
 
-目前的範例算法：
+### 目前有四種算法
 
-- 關鍵字在**標題**出現一次 +3 分，在**摘要**出現一次 +1 分
-- 自訂關鍵字權重（把註解打開就能用）：
-  ```java
-  KEYWORD_WEIGHTS.put("教學", 2.0);    // 出現「教學」每次 +2
-  KEYWORD_WEIGHTS.put("廣告", -5.0);   // 出現「廣告」每次 -5
-  ```
-- 原本名次越前面加越多（第 1 名 +1、第 10 名 +0.1）
-- 多個來源都找到同一個網址 → 每多一個來源 +2
+網頁搜尋框下方的「計分算法」選單可以直接切換（會記在網址 `?scorer=id`）。
 
-**切換算法**：網頁搜尋框下方的「計分算法」選單可以直接切換（會記在網址 `?scorer=id`）。
+| id | 名稱 | 做什麼 |
+|---|---|---|
+| `my` | Goo狗 評分公式（預設） | **Score = D + Q + L**，並排除不符合查詢的結果（見下） |
+| `default` | 簡單計分 | 標題出現查詢詞一次 +3、摘要出現一次 +1；只看標題和摘要，不看身份 |
+| `Weight` | 只算權重 | 只算密度分數 D（身份關鍵字的權重），沒有 Q、L，也不排除結果 |
+| `Empty` | 不計分 | 每筆都是 0 分，所以排序只剩同分規則（查詢詞在標題的先，再比搜尋引擎的原始名次） |
+
+> id 要和程式裡 `@Component("名字")` 完全一樣，**大小寫也要一樣**，所以是 `Weight`、`Empty`（開頭大寫），不是 `weight`、`empty`。
+
+**`my`（MyScorer）的公式**
+
+- **D 密度分數**：身份字典的每個關鍵字，`出現次數 × 權重 ÷ 內文字數 × 100`，每個關鍵字最多加或扣 `scoring.c` 分，再全部加起來。內文字數至少算 `scoring.t-min`（避免短網頁分數暴衝）。查詢裡用 `-詞` 排除的詞，權重是 `scoring.not-weight`。
+- **Q 查詢分數**：每個查詢詞，出現在標題 +2、出現在內文 +1，全部平均；有 2 個以上的詞而且全部出現，再 +1。
+- **L 連結分數**：`L_max × 相關連結 ÷ 所有連結`（連結越深權重越小），見第 11 節。
+- **排除（`accept`）**：`"詞組"` 沒有完整出現、或任一個查詢詞沒出現在標題或內文，這筆就不顯示，見第 13 節。
+
+內文是下載網頁後取出的主要內容（第 14 節）；下載失敗就退回用搜尋結果的摘要。參數都在 `application.properties` 的 `scoring.*`。
+
 預設選哪一個，在 `application.properties` 改這一行：
 
 ```properties
-search.scorer=my        # my = MyScorer，default = DefaultScorer
+search.scorer=my        # my / default / Weight / Empty
 ```
 
 **新增自己的算法**：在 `scoring` 套件新增一個 class 實作 `ResultScorer`，加上 `@Component("名字")`，
-選單就會自動出現它。可以覆寫 `displayName()`、`description()` 設定選單上顯示的名稱和說明：
+選單就會自動出現它。可以覆寫 `displayName()`、`description()` 設定選單上顯示的名稱和說明（英文名稱寫在 `static/i18n/en.json` 的 `scorers`）：
 
 ```java
 @Component("title-only")
@@ -182,7 +230,7 @@ public class TitleOnlyScorer implements ResultScorer {
 
 1. 在 `provider/` 資料夾新增一個 class，例如 `MySearchProvider.java`
 2. `implements SearchProvider`，並在 class 上面加 `@Component`
-3. 實作 3 個方法：
+3. 實作 3 個方法（要依語言送參數的話，再覆寫 `search(String query, Language language)`，範例看 `SerpApiGoogleProvider`）：
 
 ```java
 @Component
@@ -206,7 +254,7 @@ public class MySearchProvider implements SearchProvider {
 ```
 
 不用改其他檔案，程式啟動時會自動找到它。
-怎麼呼叫 API、讀 JSON，可以直接複製 `BraveSearchProvider.java` 來改。
+怎麼呼叫 API、讀 JSON，可以直接複製 `BraveSearchProvider.java` 或 `TavilySearchProvider.java` 來改。
 
 新來源需要 API key 的話：
 
@@ -252,8 +300,11 @@ public class MySearchProvider implements SearchProvider {
 
 ## 9. 常見問題
 
+**Q：`./mvnw` 顯示 Permission denied**
+`mvnw` 沒有可執行權限。執行一次 `chmod +x mvnw`，或直接用 `sh ./mvnw spring-boot:run`。
+
 **Q：搜尋時顯示「沒有可用的搜尋來源」**
-程式沒讀到 key。確認：
+程式沒讀到 key（`SERPAPI_KEY`、`BRAVE_API_KEY`、`TAVILY_API_KEY` 至少要有一個）。確認：
 - `.env` 和 `pom.xml` 在同一層
 - 檔名是 `.env`，不是 `.env.txt`（Windows 檔案總管要打開「副檔名」顯示才看得到）
 - 等號後面有貼上 key、沒有多餘空白或引號
@@ -263,7 +314,7 @@ public class MySearchProvider implements SearchProvider {
 那個來源出問題（key 錯誤、免費次數用完…），其他來源的結果還是會顯示。到該服務的 Dashboard 檢查 key 和剩餘次數。
 
 **Q：`search.scorer=xxx 找不到`**
-`application.properties` 裡 `search.scorer` 的名字要和 `@Component("名字")` 一樣，目前可用的是 `my` 和 `default`。
+`application.properties` 裡 `search.scorer` 的名字要和 `@Component("名字")` 完全一樣（大小寫也是），目前可用的是 `my`、`default`、`Weight`、`Empty`。
 
 **Q：網頁打不開**
 確認程式有啟動成功（看到 `Started DsfinalApplication`），網址是 <http://localhost:8080>。
@@ -277,7 +328,7 @@ public class MySearchProvider implements SearchProvider {
 - 網頁上的文字
 - 身份的名稱、說明，以及**搜尋時附加的字**（英文不會再加上中文的「狗」）
 - 計分用的關鍵字：中文關鍵字 + 該語言的關鍵字一起算（網頁常常中英混寫）
-- 送給 Google / Brave 的語言參數（英文版會拿英文結果，但地區仍是台灣）
+- 送給 Google / Brave 的語言參數（英文版會拿英文結果，但地區仍是台灣；Tavily 沒有語言參數）
 
 語言會記在網址 `?lang=en`，也會記在瀏覽器裡，下次打開還是同一個語言。
 
