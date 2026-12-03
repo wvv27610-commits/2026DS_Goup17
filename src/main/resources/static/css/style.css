@@ -30,6 +30,32 @@ h1 {
 }
 body.has-results h1 { font-size: 1.5rem; text-align: left; margin-bottom: 16px; }
 
+/* ===== 吉祥物（首頁置中大圖，有結果時縮到標題旁）===== */
+body:not(.has-results) main { padding-top: 10vh; }
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.mascot {
+  display: block;
+  width: auto;
+  height: 180px;
+  margin-bottom: 8px;
+  filter: drop-shadow(0 6px 10px rgba(0,0,0,.12));
+}
+body.has-results .brand {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+body.has-results .mascot { height: 44px; margin: 0; filter: none; }
+body.has-results .brand h1 { margin: 0; }
+@media (max-width: 520px) {
+  .mascot { height: 130px; }
+}
+
 form {
   display: flex;
   gap: 8px;
