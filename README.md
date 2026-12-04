@@ -25,6 +25,7 @@
 15. [圖片模式](#15-圖片模式)
 16. [結果統計、相關搜尋（Stage 4）、和 LLM 比較（Stage 6）](#16-結果統計相關搜尋stage-4和-llm-比較stage-6)
 17. [老師的三點要求：外部搜尋引擎、Sublink、多語言輸入](#17-老師的三點要求外部搜尋引擎sublink多語言輸入)
+18. [速度、快取與 API key 保護](#18-速度快取與-api-key-保護)
 
 ---
 
@@ -724,3 +725,59 @@ S = β × Σᵥ ( D(v) ÷ d ) ÷ Σᵥ ( 1 ÷ d )        （d = 子網頁在第�
 | `MultilingualQueryTest` | 用真的 json 設定：中英泰俄日韓西越的查詢各送出什麼，外文查詢不會被補中文；泰文、俄文每個身份都有翻譯 |
 | `KeywordMatcherTest` | 俄文詞尾、泰文排除詞、越南文和西班牙文整個單字、各語言字數 |
 | `SearchQueryStemTest` | 詞幹比對（俄文、英文），中文和泰文不做詞幹 |
+
+---
+
+## 18. 速度、快取與 API key 保護
+
+### 速度：下載網頁改用 virtual threads（`util/Parallel.java`）
+
+以前用 `parallelStream` 同時下載網頁，但它用的是 Java 共用的執行緒池，執行緒數 = CPU 核心數 − 1。下載網頁幾乎都在**等網路**，核心少的電腦只能一個一個等。
+
+現在改用 **Java 21 的 virtual threads**：每個下載一個很輕量的執行緒，等網路時不佔 CPU 核心，所以不管電腦幾核都能同時等。
+
+模擬測試（3 個來源 30 筆結果、每筆再下載 3 個子網頁、每個網頁 0.8 秒）：
+
+| 電腦 | 以前 | 現在 |
+|---|---|---|
+| 1～2 核（免費雲端主機） | 48 秒 | **2.6 秒** |
+| 8 核筆電 | 13 秒 | **2.6 秒** |
+
+同時下載最多 `crawler.max-concurrent-downloads` 個（預設 64，用 `Semaphore` 控制），避免一次對外開太多連線。
+
+### 搜尋結果快取（`util/TtlCache.java`）
+
+同一個查詢 30 分鐘內再搜一次（換計分算法、重按搜尋、Demo 彩排），**不再呼叫搜尋 API**，直接用上次的結果：省 SerpApi 額度，也幾乎不用等。圖片搜尋也一樣。
+
+- 做法：`LinkedHashMap` 存取順序做 LRU（最多 `search.cache-size` 個查詢），每筆記住放進來的時間，超過 `search.cache-minutes` 分鐘就當作不存在
+- 搜尋失敗不放進快取，下次會重試
+- 想每次都重新搜尋：`search.cache-minutes=0`
+
+### API key 保護（`util/Secrets.java`）
+
+SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或失敗時，Java 的錯誤訊息會帶著整個網址；以前網頁搜尋會把這段訊息直接顯示在「部分來源失敗」，key 就可能出現在畫面上。
+
+現在所有顯示給瀏覽器的錯誤訊息都會先遮掉：`api_key=***`（網址參數和 JSON 欄位都會遮）。
+
+### 其他
+
+- 查詢最多 200 個字，太長直接回 400
+- `server.port=${PORT:8080}`：雲端主機（Stage 5）用環境變數 PORT 指定 port，自己電腦上還是 8080
+
+### 設定（`application.properties`）
+
+| 設定 | 預設 | 意思 |
+|---|---|---|
+| `search.cache-minutes` | 30 | 同一個查詢幾分鐘內用快取（0 = 不快取） |
+| `search.cache-size` | 200 | 最多記住幾個查詢 |
+| `crawler.max-concurrent-downloads` | 64 | 同時最多下載幾個網頁 |
+
+### 測試
+
+| 測試檔 | 驗證 |
+|---|---|
+| `SearchFlowTest` | 整個搜尋流程：3 個假來源合併重複網址、一個來源失敗時其他照常且 key 被遮掉、內容少的排最後、44 個網頁同時下載在 3 秒內、同一個查詢第二次不再呼叫 API |
+| `ParallelTest` | 50 件各等 200ms 的工作 2 秒內做完（不管幾核）、順序不變、例外會傳出來 |
+| `TtlCacheTest` | 30 分鐘過期、LRU 丟掉最久沒用的、0 分鐘不快取 |
+| `SecretsTest` | 網址和 JSON 裡的 key 被遮掉，一般文字不受影響 |
+| `HtmlKeywordExtractorTest` | 同時下載數量上限 |

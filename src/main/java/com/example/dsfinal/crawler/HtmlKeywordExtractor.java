@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 import org.jsoup.Jsoup;
@@ -29,6 +30,9 @@ import org.springframework.stereotype.Component;
  *   - 同一個網址只下載一次；同時有好幾個地方要同一個網址，也只下載一次
  *   - 最多記住 crawler.cache-size 個網頁，超過就丟掉最久沒用的
  *   - 下載失敗的網頁不放進快取；只暫時記住 crawler.failure-retry-seconds 秒，避免同一次搜尋重複等逾時，之後會重試
+ *
+ * 同時下載的數量最多 crawler.max-concurrent-downloads 個（Semaphore），
+ * 下載改用 virtual threads 之後可以開很多執行緒，用它避免一次對外開太多連線。
  */
 @Component
 public class HtmlKeywordExtractor {
@@ -76,18 +80,26 @@ public class HtmlKeywordExtractor {
     /** 正在下載中的網址：同時有人要同一個網址，就等同一次下載的結果 */
     private final Map<String, CompletableFuture<PageContent>> inFlight = new ConcurrentHashMap<>();
     private final long failureRetryNanos;
+    private final Semaphore downloadSlots;
 
     /** 預設設定：最多記住 512 個網頁，失敗的網址 60 秒後重試 */
     public HtmlKeywordExtractor() {
         this(512, 60);
     }
 
+    /** 同時下載最多 64 個 */
+    public HtmlKeywordExtractor(int cacheSize, int failureRetrySeconds) {
+        this(cacheSize, failureRetrySeconds, 64);
+    }
+
     @Autowired
     public HtmlKeywordExtractor(@Value("${crawler.cache-size:512}") int cacheSize,
-                                @Value("${crawler.failure-retry-seconds:60}") int failureRetrySeconds) {
+                                @Value("${crawler.failure-retry-seconds:60}") int failureRetrySeconds,
+                                @Value("${crawler.max-concurrent-downloads:64}") int maxConcurrentDownloads) {
         this.cache = lruMap(cacheSize);
         this.failures = lruMap(cacheSize);
         this.failureRetryNanos = TimeUnit.SECONDS.toNanos(failureRetrySeconds);
+        this.downloadSlots = new Semaphore(Math.max(1, maxConcurrentDownloads));
     }
 
     /** 取得網頁內容（第一次會下載，之後從快取拿） */
@@ -111,7 +123,15 @@ public class HtmlKeywordExtractor {
 
         PageContent page = PageContent.EMPTY;
         try {
-            page = download(url);
+            downloadSlots.acquire();
+            try {
+                page = download(url);
+            } finally {
+                downloadSlots.release();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            page = PageContent.EMPTY;
         } catch (RuntimeException e) {
             page = PageContent.EMPTY;
         } finally {

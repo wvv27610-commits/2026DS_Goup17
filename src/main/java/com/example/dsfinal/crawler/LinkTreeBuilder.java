@@ -21,6 +21,7 @@ import com.example.dsfinal.crawler.HtmlKeywordExtractor.Link;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.scoring.KeywordMatcher;
+import com.example.dsfinal.util.Parallel;
 
 /**
  * 依網頁裡的 <a> 連結，建立同網站的連結樹（提案第 3 節 LinkTreeBuilder）。
@@ -109,7 +110,7 @@ public class LinkTreeBuilder {
             // 這一層要展開的網頁先「同時」下載好，下面一個一個處理時就不用等
             List<LinkNode> level = new ArrayList<>(queue);
             queue.clear();
-            level.parallelStream().forEach(node -> extractor.fetch(node.getUrl()));
+            Parallel.forEach(level, node -> extractor.fetch(node.getUrl()));
 
             for (LinkNode node : level) {
                 PageContent page = extractor.fetch(node.getUrl());
