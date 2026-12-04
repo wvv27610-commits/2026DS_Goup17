@@ -26,6 +26,7 @@
 16. [結果統計、相關搜尋（Stage 4）、和 LLM 比較（Stage 6）](#16-結果統計相關搜尋stage-4和-llm-比較stage-6)
 17. [老師的三點要求：外部搜尋引擎、Sublink、多語言輸入](#17-老師的三點要求外部搜尋引擎sublink多語言輸入)
 18. [速度、快取與 API key 保護](#18-速度快取與-api-key-保護)
+19. [和 Gemini 自動比較（Stage 6）](#19-和-gemini-自動比較stage-6)
 
 ---
 
@@ -781,3 +782,57 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 | `TtlCacheTest` | 30 分鐘過期、LRU 丟掉最久沒用的、0 分鐘不快取 |
 | `SecretsTest` | 網址和 JSON 裡的 key 被遮掉，一般文字不受影響 |
 | `HtmlKeywordExtractorTest` | 同時下載數量上限 |
+
+---
+
+## 19. 和 Gemini 自動比較（Stage 6）
+
+搜尋完按「**和 Gemini 自動比較**」：程式把同一段提示詞（和「複製 LLM 提示詞」一樣，見第 16 節）送給 Gemini，拆出它列的網頁，**實際下載每個網址**，再和本站前 10 名並排比較。
+
+### 設定（只要做一次）
+
+1. 到 https://aistudio.google.com 用 Google 帳號登入 → **Get API key** → **Create API key**（免費方案，不用綁卡）
+2. 在 `.env` 加一行：`GEMINI_API_KEY=你的key`（**不要 commit、不要貼到聊天室**）
+3. 重新啟動程式。沒有設定 key 的話，按鈕不會出現
+
+### 比較的數字
+
+| 數字 | 意思 |
+|---|---|
+| 網址相同 | 兩邊前 10 名完全相同的網址（忽略 http/https、www、結尾的 /） |
+| 同網站 | 兩邊前 10 名有幾個相同的網站（網域相同，例如都有 akc.org） |
+| 網址打得開 | Gemini 給的網址，實際下載得到內容的有幾個（LLM 可能編造網址） |
+| 有出現查詢詞 | 打得開的網頁裡，有出現所有查詢詞的有幾個 |
+| 關鍵字密度 | 身份關鍵字每百字出現幾次（Gemini 打得開的網頁平均 vs 本站下載得到的網頁平均） |
+
+每個網頁旁邊的標籤：打得開／打不開、LLM 自己標不確定、兩邊都有／同網站、關鍵字密度。
+
+### 收集報告用的數據
+
+每個查詢按「**複製這筆比較（貼到試算表）**」，會複製「標題列 + 一列數字」（Tab 分隔）。貼到 Google 試算表或 Excel 會自動分欄，10 個查詢就有 10 列，可以直接算平均、畫圖。
+
+### 注意
+
+- **API 版和網頁版不一樣**：API 版的 Gemini 憑模型記憶回答（不上網搜尋）；gemini.google.com 網頁版可能會上網搜尋。報告裡要寫清楚用的是哪一種
+- **換模型**：`application.properties` 的 `gemini.model`（預設 `gemini-3.8-flash`）。Pro 模型透過 API 要開啟付費，免費方案用 Flash 系列即可；有 Google AI Pro 的組員可以在 Gemini 網頁版手動用 Pro 比較，當作報告的另一欄
+- **快取**：同一個查詢 30 分鐘內再按，直接用上次的回答（`search.cache-minutes`），不會再呼叫 API
+- **免費額度**：太快連續按可能會被擋（HTTP 429），等一分鐘再試
+- key 放在 HTTP header（`x-goog-api-key`），不在網址裡，錯誤訊息不會帶出 key
+
+### 程式
+
+| 檔案 | 做什麼 |
+|---|---|
+| `llm/LlmClient.java` | LLM 介面：要加 ChatGPT、Claude 就實作這個介面 |
+| `llm/GeminiClient.java` | 呼叫 Gemini generateContent API，取出回答文字（跳過「思考」部分） |
+| `llm/LlmAnswerParser.java` | 把回答拆成一筆一筆網頁：容忍 `1.`、`1)`、Markdown 連結、粗體等各種寫法，同網址只算一次 |
+| `service/LlmCompareService.java` | 流程：本站搜尋 → 問 LLM → 同時下載 LLM 給的網址 → 算比較數字 |
+| `GET /api/llm-status`、`GET /api/llm-compare` | 前端用的 API |
+
+### 測試
+
+| 測試檔 | 驗證 |
+|---|---|
+| `LlmAnswerParserTest` | 要求的格式、Markdown 連結和粗體、各種編號、重複網址、沒有網址 |
+| `GeminiClientTest` | 回傳 JSON 取出文字、跳過思考、被擋或空回答時報錯 |
+| `LlmCompareServiceTest` | 同網址／同網站／打不開／不相關網頁的判斷、比較數字、LLM 回答有快取 |

@@ -32,6 +32,8 @@ const copyPromptBtn = document.getElementById('copy-prompt');
 const copyResultsBtn = document.getElementById('copy-results');
 const compareNoteEl = document.getElementById('compare-note');
 const copyFallbackEl = document.getElementById('copy-fallback');
+const compareLlmBtn = document.getElementById('compare-llm');
+const llmCompareEl = document.getElementById('llm-compare');
 
 // ===== 狀態 =====
 const params = new URLSearchParams(location.search);
@@ -60,6 +62,9 @@ let lightboxIndex = -1;
 // 上一次網頁搜尋的查詢和結果（Stage 6 複製用）
 let lastQuery = '';
 let lastResults = [];
+// Stage 6 自動比較：後端有設定 GEMINI_API_KEY 才顯示按鈕
+let llmStatus = { enabled: false, name: '' };
+let llmCompareSeq = 0;
 
 // ===== 小工具 =====
 function escapeHtml(value) {
@@ -188,6 +193,7 @@ function applyStaticTexts() {
   document.querySelectorAll('[data-i18n-aria-label]').forEach(el => {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   });
+  renderLlmButton();
 }
 
 async function onLanguageChange() {
@@ -451,6 +457,129 @@ function hideExtras() {
   relatedEl.innerHTML = '';
   compareEl.hidden = true;
   copyFallbackEl.hidden = true;
+  llmCompareEl.hidden = true;
+  llmCompareEl.innerHTML = '';
+  llmCompareSeq++;
+}
+
+// ===== Stage 6：和 Gemini 自動比較 =====
+async function loadLlmStatus() {
+  try {
+    const res = await fetch('/api/llm-status');
+    if (res.ok) llmStatus = await res.json();
+  } catch {
+    llmStatus = { enabled: false, name: '' };
+  }
+  renderLlmButton();
+}
+
+function renderLlmButton() {
+  compareLlmBtn.hidden = !llmStatus.enabled;
+  compareLlmBtn.textContent = t('compareWithLlm', { name: llmShortName() });
+}
+
+/** "Gemini (gemini-3.8-flash)" → "Gemini" */
+function llmShortName() {
+  return (llmStatus.name || 'LLM').replace(/\s*\(.*\)$/, '');
+}
+
+async function onCompareLlm() {
+  if (!lastQuery) return;
+  const seq = ++llmCompareSeq;
+  llmCompareEl.hidden = false;
+  llmCompareEl.innerHTML = `<div class="llm-loading">${escapeHtml(t('llmComparing', { name: llmStatus.name }))}</div>`;
+  compareLlmBtn.disabled = true;
+
+  let url = '/api/llm-compare?q=' + encodeURIComponent(lastQuery);
+  if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
+  if (currentScorerId) url += '&scorer=' + encodeURIComponent(currentScorerId);
+  if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
+  try {
+    const res = await fetch(url);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+    if (seq !== llmCompareSeq) return;
+    lastLlmCompare = data;
+    llmCompareEl.innerHTML = renderLlmCompare(data);
+  } catch (err) {
+    if (seq !== llmCompareSeq) return;
+    llmCompareEl.innerHTML = `<div class="llm-error">${escapeHtml(t('llmCompareFailed', { message: err.message }))}</div>`;
+  } finally {
+    compareLlmBtn.disabled = false;
+  }
+}
+
+let lastLlmCompare = null;
+
+function renderLlmCompare(data) {
+  const m = data.metrics;
+  const name = llmShortName();
+  const summary = t('llmSummary', {
+    name,
+    sameUrls: m.sameUrls,
+    sameSites: m.sameSites,
+    reachable: m.llmReachable,
+    total: m.llmCount,
+    containsQuery: m.llmContainsQuery,
+    llmDensity: m.llmDensity.toFixed(2),
+    ourDensity: m.ourDensity.toFixed(2)
+  });
+  const llmList = data.llmPages.length
+    ? data.llmPages.map(p => `
+      <li class="${p.reachable ? '' : 'broken'}">
+        <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.title)}</a>
+        <div class="llm-url">${escapeHtml(p.url)}</div>
+        <div class="llm-tags">
+          ${p.reachable ? `<span class="tag ok">${escapeHtml(t('llmReachable'))}</span>` : `<span class="tag bad">${escapeHtml(t('llmBroken'))}</span>`}
+          ${p.unsure ? `<span class="tag warn">${escapeHtml(t('llmUnsure'))}</span>` : ''}
+          ${p.sameUrl ? `<span class="tag same">${escapeHtml(t('llmSameUrl'))}</span>` : (p.sameSite ? `<span class="tag same">${escapeHtml(t('llmSameSite'))}</span>` : '')}
+          ${p.reachable ? `<span class="tag">${escapeHtml(t('llmDensityTag', { d: p.keywordDensity.toFixed(1) }))}</span>` : ''}
+        </div>
+      </li>`).join('')
+    : `<li class="llm-empty">${escapeHtml(t('llmNoUrls', { name }))}</li>`;
+  const ourList = data.ourPages.map(p => `
+      <li>
+        <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.title)}</a>
+        <div class="llm-url">${escapeHtml(p.url)}</div>
+        <div class="llm-tags">
+          ${p.sameUrl ? `<span class="tag same">${escapeHtml(t('llmSameUrl'))}</span>` : (p.sameSite ? `<span class="tag same">${escapeHtml(t('llmSameSite'))}</span>` : '')}
+          <span class="tag">score ${Number(p.score).toFixed(2)}</span>
+          <span class="tag">${escapeHtml(t('llmDensityTag', { d: p.keywordDensity.toFixed(1) }))}</span>
+        </div>
+      </li>`).join('');
+  return `
+    <div class="llm-summary">${escapeHtml(summary)}</div>
+    <div class="llm-columns">
+      <div><h3>${escapeHtml(data.llm)}</h3><ol>${llmList}</ol></div>
+      <div><h3>${escapeHtml(t('pageTitle'))}</h3><ol>${ourList}</ol></div>
+    </div>
+    <div class="llm-actions">
+      <button type="button" class="compare-btn" data-llm-action="copy-row">${escapeHtml(t('llmCopyRow'))}</button>
+      <span class="compare-note" id="llm-note"></span>
+    </div>
+    <details class="llm-raw"><summary>${escapeHtml(t('llmRawAnswer', { name }))}</summary><pre>${escapeHtml(data.answer)}</pre></details>`;
+}
+
+/** 一筆比較 → 一列 Tab 分隔的文字，貼到 Google 試算表或 Excel 就會自動分欄（Stage 6 報告用） */
+function llmCompareRow(data) {
+  const m = data.metrics;
+  const profile = currentProfile();
+  return [
+    data.query, profile ? profile.name : '', data.llm,
+    m.sameUrls, m.sameSites, m.llmReachable, m.llmCount, m.llmContainsQuery,
+    m.llmDensity, m.ourDensity, new Date().toLocaleString()
+  ].join('\t');
+}
+
+function onLlmCompareClick(event) {
+  const button = event.target.closest('[data-llm-action="copy-row"]');
+  if (!button || !lastLlmCompare) return;
+  const header = t('llmRowHeader');
+  const note = document.getElementById('llm-note');
+  const text = header + '\n' + llmCompareRow(lastLlmCompare);
+  navigator.clipboard.writeText(text)
+    .then(() => { if (note) note.textContent = t('llmRowCopied'); })
+    .catch(() => copyText(text, t('llmRowCopied')));
 }
 
 /** 向後端拿提示詞（身份關鍵字和權重在後端），再複製 */
@@ -739,12 +868,15 @@ lightboxEl.addEventListener('click', onLightboxClick);
 relatedEl.addEventListener('click', onRelatedClick);
 copyPromptBtn.addEventListener('click', onCopyPrompt);
 copyResultsBtn.addEventListener('click', onCopyResults);
+compareLlmBtn.addEventListener('click', onCompareLlm);
+llmCompareEl.addEventListener('click', onLlmCompareClick);
 document.addEventListener('keydown', onKeydown);
 
 // 先決定語言，再載入介面文字、身份和計分算法；網址有 ?q=xxx 時再自動搜尋
 async function start() {
   await loadLanguages();
   await Promise.all([loadMessages(), loadProfiles(), loadScorers()]);
+  loadLlmStatus();
   renderProfiles();
   pickInitialScorer();
   renderScorers();

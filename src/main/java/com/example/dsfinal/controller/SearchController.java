@@ -16,6 +16,7 @@ import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileGroup;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.service.ImageSearchService;
+import com.example.dsfinal.service.LlmCompareService;
 import com.example.dsfinal.service.LlmPromptBuilder;
 import com.example.dsfinal.util.Secrets;
 import com.example.dsfinal.service.SearchService;
@@ -37,6 +38,10 @@ import com.example.dsfinal.service.SearchService;
  *   GET /api/llm-prompt?q=關鍵字&profile=身份id&lang=語言
  *                                          → {"prompt": "...", "profile": "...", "language": "..."}
  *                                            Stage 6：貼到 LLM 的提示詞，用來和我們的結果比較；q 是空的回傳 400
+ *   GET /api/llm-status                     → {"enabled": true/false, "name": "Gemini (...)"}（有沒有設定 GEMINI_API_KEY）
+ *   GET /api/llm-compare?q=&profile=&scorer=&lang=
+ *                                          → LlmCompareResponse：自動問 LLM，和本站前 10 名比較
+ *                                            沒設定 GEMINI_API_KEY 回傳 503，失敗回傳 502
  */
 @RestController
 public class SearchController {
@@ -46,13 +51,16 @@ public class SearchController {
 
     private final SearchService searchService;
     private final ImageSearchService imageSearchService;
+    private final LlmCompareService llmCompareService;
     private final ProfileRegistry profiles;
     private final LanguageRegistry languages;
 
     public SearchController(SearchService searchService, ImageSearchService imageSearchService,
+                            LlmCompareService llmCompareService,
                             ProfileRegistry profiles, LanguageRegistry languages) {
         this.searchService = searchService;
         this.imageSearchService = imageSearchService;
+        this.llmCompareService = llmCompareService;
         this.profiles = profiles;
         this.languages = languages;
     }
@@ -132,5 +140,32 @@ public class SearchController {
                 "prompt", LlmPromptBuilder.build(query, profile, language.code()),
                 "profile", profile.id(),
                 "language", language.code()));
+    }
+
+    /** 前端用來決定要不要顯示「和 Gemini 比較」按鈕 */
+    @GetMapping("/api/llm-status")
+    public Map<String, Object> llmStatus() {
+        return Map.of("enabled", llmCompareService.isEnabled(), "name", llmCompareService.llmName());
+    }
+
+    /** Stage 6：自動問 LLM，和本站前 10 名比較（會呼叫 Gemini API，回答會快取） */
+    @GetMapping("/api/llm-compare")
+    public ResponseEntity<?> llmCompare(@RequestParam(name = "q", defaultValue = "") String query,
+                                        @RequestParam(name = "profile", required = false) String profileId,
+                                        @RequestParam(name = "scorer", required = false) String scorerId,
+                                        @RequestParam(name = "lang", required = false) String languageCode) {
+        if (query.isBlank() || query.length() > MAX_QUERY_LENGTH) {
+            return ResponseEntity.badRequest().body(Map.of("error", "q 不能是空的，也不能超過 " + MAX_QUERY_LENGTH + " 個字"));
+        }
+        if (!llmCompareService.isEnabled()) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "需要 GEMINI_API_KEY（到 https://aistudio.google.com 免費申請，放進 .env）"));
+        }
+        try {
+            return ResponseEntity.ok(llmCompareService.compare(query, profileId, scorerId, languageCode));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("error", Secrets.mask(String.valueOf(e.getMessage()))));
+        }
     }
 }
