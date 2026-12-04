@@ -13,17 +13,18 @@ import java.util.concurrent.TimeUnit;
  */
 public class TtlCache<K, V> {
 
-    private record Entry<V>(V value, long storedAt) {
+    /** 快取的一筆：值 + 放進來的時間。不要取名 Entry：在 LinkedHashMap 的匿名子類別裡會和 Map.Entry 撞名（Java 25 編譯失敗） */
+    private record Timed<V>(V value, long storedAt) {
     }
 
-    private final Map<K, Entry<V>> map;
+    private final Map<K, Timed<V>> map;
     private final long ttlNanos;
 
     public TtlCache(int maxSize, long ttl, TimeUnit unit) {
         this.ttlNanos = unit.toNanos(ttl);
         this.map = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<K, Entry<V>> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<K, Timed<V>> eldest) {
                 return size() > maxSize;
             }
         };
@@ -31,7 +32,7 @@ public class TtlCache<K, V> {
 
     /** 拿快取裡的值；沒有、或已經過期就回傳 null */
     public synchronized V get(K key) {
-        Entry<V> entry = map.get(key);
+        Timed<V> entry = map.get(key);
         if (entry == null) {
             return null;
         }
@@ -44,7 +45,7 @@ public class TtlCache<K, V> {
 
     public synchronized void put(K key, V value) {
         if (ttlNanos > 0) {
-            map.put(key, new Entry<>(value, now()));
+            map.put(key, new Timed<>(value, now()));
         }
     }
 
