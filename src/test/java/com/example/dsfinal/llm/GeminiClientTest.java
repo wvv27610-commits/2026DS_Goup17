@@ -61,6 +61,9 @@ class GeminiClientTest {
         protected Map<String, Object> call(String modelName, Map<String, Object> body) {
             calledModels.add(modelName);
             String next = script.isEmpty() ? "ok" : script.remove(0);
+            if (next.equals("timeout")) {
+                throw new LlmErrors.TimeoutFailure("Gemini 超過 45 秒沒有回答，請稍後再試");
+            }
             if (!next.equals("ok")) {
                 throw new IllegalStateException(next);
             }
@@ -116,8 +119,24 @@ class GeminiClientTest {
 
     @Test
     void tooManyRequestsMessage() {
-        GeminiClient.Failure f = GeminiClient.classify(new IllegalStateException("429 Too Many Requests: \"...\""));
+        LlmErrors.Failure f = GeminiClient.classify(new IllegalStateException("429 Too Many Requests: \"...\""));
         assertTrue(f.retrySameModel() && f.tryOtherModel());
         assertTrue(f.message().contains("429"));
+    }
+
+    @Test
+    void slowModelSwitchesToNextModelWithoutWaitingAgain() {
+        ScriptedGemini gemini = new ScriptedGemini("timeout", "ok");
+        LlmAnswer answer = gemini.ask("p");
+        assertEquals(List.of("main-model", "backup-1"), gemini.calledModels);   // 不再等同一個慢模型
+        assertEquals("Gemini (backup-1)", answer.label());
+    }
+
+    @Test
+    void allSlowGivesTimeoutMessage() {
+        ScriptedGemini gemini = new ScriptedGemini("timeout", "timeout", "timeout");
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> gemini.ask("p"));
+        assertEquals(List.of("main-model", "backup-1", "backup-2"), gemini.calledModels);
+        assertTrue(e.getMessage().startsWith("Gemini 超過 45 秒沒有回答"), e.getMessage());
     }
 }

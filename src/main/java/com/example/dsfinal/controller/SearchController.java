@@ -38,10 +38,12 @@ import com.example.dsfinal.service.SearchService;
  *   GET /api/llm-prompt?q=關鍵字&profile=身份id&lang=語言
  *                                          → {"prompt": "...", "profile": "...", "language": "..."}
  *                                            Stage 6：貼到 LLM 的提示詞，用來和我們的結果比較；q 是空的回傳 400
- *   GET /api/llm-status                     → {"enabled": true/false, "name": "Gemini (...)"}（有沒有設定 GEMINI_API_KEY）
- *   GET /api/llm-compare?q=&profile=&scorer=&lang=
+ *   GET /api/llm-status                     → {"enabled": true/false, "llms": [{"id", "name", "shortName"}, ...]}
+ *                                            有設定 key 的 LLM（Gemini、OpenAI 相容 API），一個一個按鈕
+ *   GET /api/llm-compare?llm=&q=&profile=&scorer=&lang=
  *                                          → LlmCompareResponse：自動問 LLM，和本站前 10 名比較
- *                                            沒設定 GEMINI_API_KEY 回傳 503，失敗回傳 502
+ *                                            llm 是 id（gemini、openai-compatible），沒給就用第一個
+ *                                            沒有任何 LLM key 回傳 503，失敗回傳 502
  */
 @RestController
 public class SearchController {
@@ -142,15 +144,16 @@ public class SearchController {
                 "language", language.code()));
     }
 
-    /** 前端用來決定要不要顯示「和 Gemini 比較」按鈕 */
+    /** 前端用來決定要顯示哪些「和 ○○ 比較」按鈕 */
     @GetMapping("/api/llm-status")
     public Map<String, Object> llmStatus() {
-        return Map.of("enabled", llmCompareService.isEnabled(), "name", llmCompareService.llmName());
+        return Map.of("enabled", llmCompareService.isEnabled(), "llms", llmCompareService.available());
     }
 
     /** Stage 6：自動問 LLM，和本站前 10 名比較（會呼叫 Gemini API，回答會快取） */
     @GetMapping("/api/llm-compare")
-    public ResponseEntity<?> llmCompare(@RequestParam(name = "q", defaultValue = "") String query,
+    public ResponseEntity<?> llmCompare(@RequestParam(name = "llm", required = false) String llmId,
+                                        @RequestParam(name = "q", defaultValue = "") String query,
                                         @RequestParam(name = "profile", required = false) String profileId,
                                         @RequestParam(name = "scorer", required = false) String scorerId,
                                         @RequestParam(name = "lang", required = false) String languageCode) {
@@ -159,10 +162,10 @@ public class SearchController {
         }
         if (!llmCompareService.isEnabled()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("error", "需要 GEMINI_API_KEY（到 https://aistudio.google.com 免費申請，放進 .env）"));
+                    .body(Map.of("error", "需要 LLM 的 API key：GEMINI_API_KEY 或 OPENAI_COMPAT_API_KEY（見 README 第 19 節）"));
         }
         try {
-            return ResponseEntity.ok(llmCompareService.compare(query, profileId, scorerId, languageCode));
+            return ResponseEntity.ok(llmCompareService.compare(llmId, query, profileId, scorerId, languageCode));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("error", Secrets.mask(String.valueOf(e.getMessage()))));

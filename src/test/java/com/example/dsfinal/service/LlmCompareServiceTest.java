@@ -71,8 +71,18 @@ class LlmCompareServiceTest {
         String lastPrompt;
 
         @Override
+        public String id() {
+            return "fake";
+        }
+
+        @Override
         public String name() {
             return "FakeLLM";
+        }
+
+        @Override
+        public String shortName() {
+            return "Fake";
         }
 
         @Override
@@ -104,7 +114,7 @@ class LlmCompareServiceTest {
         MyScorer my = new MyScorer(web, trees, 200, 3, 2, -3, 0.5);
         SearchService search = new SearchService(List.of(new FakeProvider()), Map.of("my", my), profiles, languages,
                 web, trees, "my", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
-        service = new LlmCompareService(llm, search, profiles, languages, web, 200, 30);
+        service = new LlmCompareService(List.of(llm, new OffLlm()), search, profiles, languages, web, 200, 30);
     }
 
     @Test
@@ -151,5 +161,42 @@ class LlmCompareServiceTest {
     void siteIgnoresWwwAndPath() {
         assertEquals("a.com", LlmCompareService.site("https://www.A.com/x?y=1"));
         assertEquals("", LlmCompareService.site("not a url"));
+    }
+
+    /** 沒設定 key 的 LLM：不會出現在按鈕，也不能選 */
+    private static class OffLlm implements LlmClient {
+        @Override
+        public String id() {
+            return "aaa-off";
+        }
+
+        @Override
+        public String name() {
+            return "Off";
+        }
+
+        @Override
+        public String shortName() {
+            return "Off";
+        }
+
+        @Override
+        public boolean isEnabled() {
+            return false;
+        }
+
+        @Override
+        public LlmAnswer ask(String prompt) {
+            throw new AssertionError("不該被呼叫");
+        }
+    }
+
+    @Test
+    void onlyLlmsWithKeysAreListedAndChosen() {
+        assertEquals(List.of(new LlmCompareService.LlmInfo("fake", "FakeLLM", "Fake")), service.available());
+        assertEquals("fake", service.pick(null).id());          // 沒指定：第一個有 key 的（跳過 aaa-off）
+        assertEquals("fake", service.pick("FAKE").id());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.pick("aaa-off"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.pick("nope"));
     }
 }
