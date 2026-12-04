@@ -16,11 +16,12 @@ import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileGroup;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.service.ImageSearchService;
+import com.example.dsfinal.service.LlmPromptBuilder;
 import com.example.dsfinal.service.SearchService;
 
 /**
  * 後端 API：
- *   GET /api/languages                     → 所有語言和預設語言（前端用來產生語言選單）
+ *   GET /api/languages                     → 介面語言和預設語言（前端用來產生語言選單；只用來搜尋的語言不列）
  *   GET /api/profiles?lang=語言            → 所有身份，名稱和關鍵字換成該語言（前端用來產生切換按鈕）
  *   GET /api/groups?lang=語言              → 身份的分組（前端用來把按鈕分區顯示）
  *   GET /api/scorers                       → 所有計分算法（前端用來產生選單，預設的排第一個）
@@ -32,6 +33,9 @@ import com.example.dsfinal.service.SearchService;
  *                                          → {"results": [{"title", "thumbnail", "original", "pageUrl", "source",
  *                                             "width", "height", "rank"}, ...], "searchedQuery": "...", ...}
  *                                            沒設定 SERPAPI_KEY 回傳 503，搜尋失敗回傳 502，都是 {"error": "原因"}
+ *   GET /api/llm-prompt?q=關鍵字&profile=身份id&lang=語言
+ *                                          → {"prompt": "...", "profile": "...", "language": "..."}
+ *                                            Stage 6：貼到 LLM 的提示詞，用來和我們的結果比較；q 是空的回傳 400
  */
 @RestController
 public class SearchController {
@@ -54,7 +58,7 @@ public class SearchController {
     public Map<String, Object> languages() {
         return Map.of(
                 "default", languages.defaultLanguage().code(),
-                "languages", languages.all());
+                "languages", languages.uiLanguages());
     }
 
     @GetMapping("/api/profiles")
@@ -101,5 +105,21 @@ public class SearchController {
             String message = String.valueOf(e.getMessage()).replaceAll("api_key=[^&\\s\"]+", "api_key=***");
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", message));
         }
+    }
+
+    /** Stage 6：產生「和 LLM 比較」用的提示詞（不會呼叫任何 LLM，也不花 API 額度） */
+    @GetMapping("/api/llm-prompt")
+    public ResponseEntity<?> llmPrompt(@RequestParam(name = "q", defaultValue = "") String query,
+                                       @RequestParam(name = "profile", required = false) String profileId,
+                                       @RequestParam(name = "lang", required = false) String languageCode) {
+        if (query.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "q 不能是空的"));
+        }
+        Language language = languages.get(languageCode);
+        Profile profile = profiles.get(profileId, language.code());
+        return ResponseEntity.ok(Map.of(
+                "prompt", LlmPromptBuilder.build(query, profile, language.code()),
+                "profile", profile.id(),
+                "language", language.code()));
     }
 }

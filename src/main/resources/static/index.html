@@ -32,6 +32,14 @@
       <span id="scorer-desc" class="scorer-desc"></span>
     </div>
     <div id="status"></div>
+    <div id="related" class="related" hidden></div>
+    <div id="compare" class="compare-bar" hidden>
+      <span class="compare-label" data-i18n="compareLabel">和 LLM 比較</span>
+      <button type="button" id="copy-prompt" class="compare-btn" data-i18n="copyPrompt">複製 LLM 提示詞</button>
+      <button type="button" id="copy-results" class="compare-btn" data-i18n="copyResults">複製本站前 10 名</button>
+      <span id="compare-note" class="compare-note" role="status"></span>
+      <textarea id="copy-fallback" class="copy-fallback" readonly hidden></textarea>
+    </div>
     <div id="results"></div>
   </main>
 

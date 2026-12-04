@@ -36,4 +36,12 @@ public interface SearchProvider {
     default List<SearchResult> search(String query, Language language) throws Exception {
         return search(query);
     }
+
+    /**
+     * 搜尋並一起回傳相關搜尋（Stage 4）。搜尋服務有提供相關搜尋的話請覆寫（範例：SerpApiGoogleProvider）；
+     * 沒覆寫就只有結果、相關搜尋是空的，所以舊的來源不用改也能用。
+     */
+    default ProviderResponse searchWithRelated(String query, Language language) throws Exception {
+        return ProviderResponse.of(search(query, language));
+    }
 }

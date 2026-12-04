@@ -21,7 +21,9 @@ import com.example.dsfinal.language.LanguageRegistry;
  *
  * 翻譯檔的格式：以身份 id 為 key，只寫要翻譯的欄位即可
  *   { "pet-owner": { "name": "Dog owner", "querySuffix": "dog", "keywords": { "corgi": 3 } } }
- * 翻譯檔不存在、或沒有某個身份的翻譯，那個身份就顯示預設語言的內容。
+ * 翻譯檔不存在、或沒有某個身份的翻譯（例如只用來搜尋的日文、韓文），就用「英文翻譯 + 這個語言的狗字」：
+ *   關鍵字 = 預設語言 + 英文 + languages.json 裡這個語言的 dogWords（權重 2）
+ *   搜尋附加字 = 這個語言的第一個狗字（例如 犬、강아지），不會把中文的「狗 飼養」補在日文查詢後面
  *
  * 分組：profiles.json 的 "groups": [ {"id": "daily", "name": "日常照顧"}, ... ]，
  * 每個身份用 "group": "daily" 指定組別；翻譯檔用 "groups": { "daily": {"name": "Daily care"} } 翻譯組名。
@@ -38,6 +40,10 @@ public class ProfileRegistry {
     /** 語言代碼 → 身份 id → 翻譯區塊 */
     private final Map<String, Map<?, ?>> translations = new LinkedHashMap<>();
     private final LanguageRegistry languages;
+    /** 沒有翻譯時借用哪個語言的翻譯 */
+    private static final String FALLBACK_LANGUAGE = "en";
+    /** 沒有翻譯時，這個語言的狗字當關鍵字的權重 */
+    private static final double DOG_WORD_WEIGHT = 2.0;
 
     public ProfileRegistry(LanguageRegistry languages) throws IOException {
         this.languages = languages;
@@ -120,9 +126,30 @@ public class ProfileRegistry {
         if (language.code().equals(languages.defaultLanguage().code())) {
             return base;
         }
-        Map<?, ?> byId = translations.get(language.code());
-        Object block = byId == null ? null : byId.get(base.id());
-        return ProfileLocalizer.localize(base, block instanceof Map<?, ?> map ? map : null, language.code());
+        Map<?, ?> block = translation(language.code(), base.id());
+        if (block != null) {
+            return ProfileLocalizer.localize(base, block, language.code());
+        }
+        return untranslated(base, language);
+    }
+
+    /** 沒有這個語言的翻譯：英文翻譯的關鍵字 + 這個語言的狗字，搜尋附加字只用這個語言的狗字 */
+    private Profile untranslated(Profile base, Language language) {
+        Profile borrowed = ProfileLocalizer.localize(base, translation(FALLBACK_LANGUAGE, base.id()), language.code());
+        Map<String, Double> keywords = new LinkedHashMap<>(borrowed.keywords());
+        for (String word : language.dogWords()) {
+            keywords.putIfAbsent(word, DOG_WORD_WEIGHT);
+        }
+        String suffix = language.dogWords().isEmpty() ? "" : language.dogWords().get(0);
+        return new Profile(base.id(), borrowed.name(), borrowed.description(), keywords, borrowed.stopwords(),
+                "", suffix, base.group(), language.code(), false);
+    }
+
+    /** profiles.<語言>.json 裡這個身份的區塊；沒有就回傳 null */
+    private Map<?, ?> translation(String languageCode, String profileId) {
+        Map<?, ?> byId = translations.get(languageCode);
+        Object block = byId == null ? null : byId.get(profileId);
+        return block instanceof Map<?, ?> map ? map : null;
     }
 
     // ===== 讀取 JSON =====

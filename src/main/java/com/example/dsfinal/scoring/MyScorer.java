@@ -5,22 +5,26 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
+import com.example.dsfinal.crawler.LinkNode;
+import com.example.dsfinal.crawler.LinkTree;
 import com.example.dsfinal.crawler.LinkTreeBuilder;
 import com.example.dsfinal.model.SearchResult;
 
 /**
  * Goo狗 評分公式（改良版）
  *
- *   Score = 密度分數 D + 查詢分數 Q + 連結分數 L
+ *   Score = 密度分數 D + 查詢分數 Q + 連結分數 L + 子網頁分數 S
  *
  *   D = Σₖ clamp( Nₖ × Wₖ ÷ T′ × 100 , −C , C )      T′ = max(T, T_min)
  *   Q = (1/n) × Σᵢ ( 2·tᵢ + bᵢ ) + a
  *   L = L_max × （相關連結的 1/d 總和）÷（所有連結的 1/d 總和）
+ *   S = β × Σᵥ ( D(v) ÷ d ) ÷ Σᵥ ( 1 ÷ d )            v = 有下載內文的子網頁（sublink）
  *
  * 符號說明：
  *   Nₖ、Wₖ  身份字典裡第 k 個關鍵字的出現次數（最長匹配）和權重；NOT 排除詞權重為 not-weight；
@@ -30,6 +34,9 @@ import com.example.dsfinal.model.SearchResult;
  *   tᵢ、bᵢ  第 i 個查詢詞出現在標題、內文時為 1
  *   a       查詢有 2 個以上的詞且全部出現時為 1
  *   d       連結在連結樹裡的層數（LinkTreeBuilder 建的樹，最多 2 層）
+ *   D(v)    子網頁 v 的密度分數（和 D 同一個公式，用子網頁自己的內文）
+ *   β       子網頁分數的比重（scoring.sublink-weight）；S 是子網頁 D 的加權平均 × β，
+ *           所以不會因為子網頁多就無限變大，也不會蓋過網頁本身的 D
  *
  * 排除結果的規則（accept）：
  *   - Exact：內文沒有完整詞組
@@ -46,19 +53,29 @@ public class MyScorer implements ResultScorer {
     private final double maxPerKeyword;   // C
     private final double maxLinkScore;    // L_max
     private final double notWeight;
+    private final double sublinkWeight;   // β
 
+    /** 子網頁分數用預設比重 β = 0.5 */
+    public MyScorer(HtmlKeywordExtractor extractor, LinkTreeBuilder linkTrees,
+                    int minTextLength, double maxPerKeyword, double maxLinkScore, double notWeight) {
+        this(extractor, linkTrees, minTextLength, maxPerKeyword, maxLinkScore, notWeight, 0.5);
+    }
+
+    @Autowired
     public MyScorer(HtmlKeywordExtractor extractor,
                     LinkTreeBuilder linkTrees,
                     @Value("${scoring.t-min:200}") int minTextLength,
                     @Value("${scoring.c:3}") double maxPerKeyword,
                     @Value("${scoring.l-max:2}") double maxLinkScore,
-                    @Value("${scoring.not-weight:-3}") double notWeight) {
+                    @Value("${scoring.not-weight:-3}") double notWeight,
+                    @Value("${scoring.sublink-weight:0.5}") double sublinkWeight) {
         this.extractor = extractor;
         this.linkTrees = linkTrees;
         this.minTextLength = minTextLength;
         this.maxPerKeyword = maxPerKeyword;
         this.maxLinkScore = maxLinkScore;
         this.notWeight = notWeight;
+        this.sublinkWeight = sublinkWeight;
     }
 
     @Override
@@ -68,7 +85,7 @@ public class MyScorer implements ResultScorer {
 
     @Override
     public String description() {
-        return "密度分數 + 查詢分數 + 連結分數，依身份關鍵字權重計算";
+        return "密度分數 + 查詢分數 + 連結分數 + 子網頁分數，依身份關鍵字權重計算";
     }
 
     /**
@@ -98,7 +115,10 @@ public class MyScorer implements ResultScorer {
     @Override
     public double score(ScoringContext ctx, SearchResult r) {
         String body = bodyText(r);
-        return density(ctx, body) + queryScore(ctx, r.title(), body) + linkScore(ctx, r.url());
+        LinkTree tree = linkTrees.build(r.url(), ctx.profile());
+        return density(ctx, body) + queryScore(ctx, r.title(), body)
+                + linkScore(ctx, r.url())    // L（樹已經在快取裡）
+                + sublinkScore(ctx, tree);   // S
     }
 
     // ===== D：密度分數 =====
@@ -106,14 +126,17 @@ public class MyScorer implements ResultScorer {
     /** D = Σₖ clamp( Nₖ × Wₖ ÷ T′ × 100 , −C , C ) */
     double density(ScoringContext ctx, String body) {
         Map<String, Double> weights = dictionary(ctx);
-        Map<String, Integer> counts = KeywordMatcher.count(body, weights.keySet());
-        double textLength = Math.max(KeywordMatcher.textLength(body), minTextLength);   // T′
+        return density(weights, KeywordMatcher.count(body, weights.keySet()), KeywordMatcher.textLength(body));
+    }
 
+    /** 已經數好關鍵字次數時用（子網頁的次數在建連結樹時就數好了） */
+    private double density(Map<String, Double> weights, Map<String, Integer> counts, int words) {
+        double textLength = Math.max(words, minTextLength);   // T′
         double total = 0;
         for (Map.Entry<String, Integer> entry : counts.entrySet()) {
             int n = entry.getValue();
-            double w = weights.get(entry.getKey());
-            if (w == 0) {
+            Double w = weights.get(entry.getKey());
+            if (w == null || w == 0) {
                 continue;   // 排除詞：只用來避免誤算，不加不扣
             }
             double perHundredWords = n * w / textLength * 100;
@@ -190,6 +213,24 @@ public class MyScorer implements ResultScorer {
      */
     double linkScore(ScoringContext ctx, String url) {
         return maxLinkScore * linkTrees.build(url, ctx.profile()).getRelatedRatio();
+    }
+
+    // ===== S：子網頁分數（sublink）=====
+
+    /**
+     * S = β × Σᵥ ( D(v) ÷ d ) ÷ Σᵥ ( 1 ÷ d )，v 是有下載內文的子網頁；沒有任何子網頁下載成功時 S = 0。
+     * D(v) 用子網頁自己的關鍵字次數和字數，權重和這次查詢的 D 一樣（含「查詢詞優先」的調整）。
+     */
+    double sublinkScore(ScoringContext ctx, LinkTree tree) {
+        Map<String, Double> weights = dictionary(ctx);
+        double weightedSum = 0;
+        double weightTotal = 0;
+        for (LinkNode page : tree.fetchedSubpages()) {
+            double w = 1.0 / page.getDepth();
+            weightedSum += w * density(weights, page.getKeywordCounts(), page.getTextLength());
+            weightTotal += w;
+        }
+        return weightTotal == 0 ? 0 : sublinkWeight * weightedSum / weightTotal;
     }
 
     // ===== 小工具 =====

@@ -24,6 +24,7 @@ public final class LinkNode {
     private final List<LinkNode> children = new ArrayList<>();
     private boolean fetched;
     private Map<String, Integer> keywordCounts = new LinkedHashMap<>();
+    private int textLength;
 
     /**
      * @param url             網址
@@ -73,12 +74,18 @@ public final class LinkNode {
         return keywordCounts;
     }
 
+    /** 這個網頁內文的總字數 T（下載了才有；子網頁內容分數要用） */
+    public int getTextLength() {
+        return textLength;
+    }
+
     void addChild(LinkNode child) {
         children.add(child);
     }
 
-    void markFetched(Map<String, Integer> counts) {
+    void markFetched(Map<String, Integer> counts, int textLength) {
         this.fetched = true;
         this.keywordCounts = counts;
+        this.textLength = textLength;
     }
 }

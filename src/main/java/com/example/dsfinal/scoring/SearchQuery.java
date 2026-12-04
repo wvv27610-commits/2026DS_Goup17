@@ -73,15 +73,38 @@ public record SearchQuery(String raw, List<List<String>> groups, List<String> ex
         return false;
     }
 
-    /** 群組裡任一詞出現在 text 裡就算成立（不分大小寫） */
+    /**
+     * 群組裡任一詞出現在 text 裡就算成立（不分大小寫）。
+     * 用空白分詞的語言（英文、俄文…）的長詞也接受「詞幹」：去掉最後一個字母後出現也算，
+     * 例如查 puppy 時 puppies 也算、查 собака 時 собаки 也算（俄文有格變化）。
+     */
     public static boolean groupIn(List<String> group, String text) {
         String lowerText = text == null ? "" : text.toLowerCase(Locale.ROOT);
         for (String word : group) {
-            if (lowerText.contains(word.toLowerCase(Locale.ROOT))) {
+            String lowerWord = word.toLowerCase(Locale.ROOT);
+            if (lowerText.contains(lowerWord)) {
+                return true;
+            }
+            String stem = stem(lowerWord);
+            if (stem != null && lowerText.contains(stem)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 簡易詞幹：5 個字母以上、全是用空白分詞的字母時，去掉最後一個字母；其他（中文、泰文、短詞）回傳 null */
+    static String stem(String word) {
+        if (word.length() < 5) {
+            return null;
+        }
+        for (int i = 0; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (!Character.isLetter(c) || KeywordMatcher.isUnspaced(c)) {
+                return null;
+            }
+        }
+        return word.substring(0, word.length() - 1);
     }
 
     private static String unquote(String s) {

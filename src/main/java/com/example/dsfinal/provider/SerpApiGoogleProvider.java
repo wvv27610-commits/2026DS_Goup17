@@ -49,24 +49,35 @@ public class SerpApiGoogleProvider implements SearchProvider {
 
     @Override
     public List<SearchResult> search(String query) {
-        return search(query, "zh-tw", "tw");
+        return request(query, "zh-tw", "tw").results();
     }
 
     /** 依語言設定 hl（結果語言）和 gl（地區），設定在 languages.json */
     @Override
     public List<SearchResult> search(String query, Language language) {
-        return search(query, language.googleHl(), language.googleGl());
+        return searchWithRelated(query, language).results();
     }
 
-    private List<SearchResult> search(String query, String hl, String gl) {
+    /** 同一次 API 呼叫，順便取出 related_searches（不會多花額度） */
+    @Override
+    public ProviderResponse searchWithRelated(String query, Language language) {
+        return request(query, language.googleHl(), language.googleGl());
+    }
+
+    private ProviderResponse request(String query, String hl, String gl) {
         Map<String, Object> body = http.get()
                 .uri(URL, query, hl, gl, resultCount, apiKey)
                 .retrieve()
                 .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+        return parse(body, name());
+    }
 
+    /** 把 SerpApi 回傳的 JSON 轉成結果和相關搜尋（拆出來方便測試） */
+    static ProviderResponse parse(Map<String, Object> body, String source) {
         List<SearchResult> results = new ArrayList<>();
+        List<String> related = new ArrayList<>();
         if (body == null) {
-            return results;
+            return new ProviderResponse(results, related);
         }
 
         Object error = body.get("error");
@@ -82,13 +93,25 @@ public class SerpApiGoogleProvider implements SearchProvider {
                             text(item.get("title")),
                             text(item.get("link")),
                             text(item.get("snippet")),
-                            name(),
+                            source,
                             rank++,
                             text(item.get("thumbnail"))));   // 有些結果 SerpApi 會附縮圖，沒有就是空字串
                 }
             }
         }
-        return results;
+
+        // Google 頁面最下方的「相關搜尋」：[{"query": "...", "link": "..."}, ...]
+        if (body.get("related_searches") instanceof List<?> items) {
+            for (Object o : items) {
+                if (o instanceof Map<?, ?> item) {
+                    String q = text(item.get("query")).trim();
+                    if (!q.isEmpty() && !related.contains(q)) {
+                        related.add(q);
+                    }
+                }
+            }
+        }
+        return new ProviderResponse(results, related);
     }
 
     private static String text(Object value) {

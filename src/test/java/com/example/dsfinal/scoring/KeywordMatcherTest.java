@@ -59,4 +59,38 @@ class KeywordMatcherTest {
         assertEquals(1, counts.get("shiba"));
         assertEquals(1, counts.get("柴犬"));
     }
+
+    // ===== 其他語言（老師要求：泰文、俄文等也要能用）=====
+
+    @Test
+    void russianEndingsCountButLongerWordsDoNot() {
+        Map<String, Integer> counts = KeywordMatcher.count(
+                "Собака, собаки и собаками. Котлета, который, кота.", Set.of("собак", "кот"));
+        assertEquals(3, counts.get("собак"));
+        assertEquals(1, counts.get("кот"));   // кота 算；котлета、который 多了 4 個字母，不算
+    }
+
+    @Test
+    void thaiUsesLongestMatchAndStopwords() {
+        Map<String, Integer> counts = KeywordMatcher.count(
+                "ความหมายของหมา และสุนัขจิ้งจอก กับสุนัข", Set.of("หมา", "หมาย", "สุนัข", "สุนัขจิ้งจอก"));
+        assertEquals(1, counts.get("หมา"));      // ความหมาย 裡的 หมา 被 หมาย（排除詞）吃掉
+        assertEquals(1, counts.get("หมาย"));
+        assertEquals(1, counts.get("สุนัข"));    // สุนัขจิ้งจอก（狐狸）是另一個詞
+    }
+
+    @Test
+    void otherLatinLanguagesUseWholeWords() {
+        assertEquals(Map.of("chó", 1), KeywordMatcher.count("con chó chạy nhanh chóng", Set.of("chó")));
+        assertEquals(Map.of("perro", 2), KeywordMatcher.count("Perros y un perro", Set.of("perro")));
+    }
+
+    @Test
+    void wordCountForManyLanguages() {
+        assertEquals(3, KeywordMatcher.textLength("สุนัขกินอาหาร"));   // สุนัข|กิน|อาหาร（BreakIterator 切詞）
+        assertEquals(3, KeywordMatcher.textLength("Собака ест корм"));
+        assertEquals(2, KeywordMatcher.textLength("강아지 사료"));
+        assertEquals(4, KeywordMatcher.textLength("柴犬 dog 2"));
+        assertEquals(5, KeywordMatcher.textLength("thức ăn cho chó con"));
+    }
 }
