@@ -816,7 +816,8 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 - **API 版和網頁版不一樣**：API 版的 Gemini 憑模型記憶回答（不上網搜尋）；gemini.google.com 網頁版可能會上網搜尋。報告裡要寫清楚用的是哪一種
 - **換模型**：`application.properties` 的 `gemini.model`（預設 `gemini-3.8-flash`）。Pro 模型透過 API 要開啟付費，免費方案用 Flash 系列即可；有 Google AI Pro 的組員可以在 Gemini 網頁版手動用 Pro 比較，當作報告的另一欄
 - **快取**：同一個查詢 30 分鐘內再按，直接用上次的回答（`search.cache-minutes`），不會再呼叫 API
-- **免費額度**：太快連續按可能會被擋（HTTP 429），等一分鐘再試
+- **模型太忙會自動處理**：Gemini 回 503（太多人用）或 429（太頻繁）時，等 2 秒再試一次；還是不行就依序改用 `gemini.fallback-models` 的備用模型（預設 `gemini-3.5-flash`、`gemini-3.1-flash-lite`）。畫面上的欄位標題和複製到試算表的那一列，都會寫**實際回答的模型**
+- **錯誤訊息**：429＝免費額度短時間用太多次，等一分鐘；503＝Google 那邊太忙，稍後再試；401／403＝key 不對，檢查 `.env`；404＝模型名稱打錯，檢查 `gemini.model`
 - key 放在 HTTP header（`x-goog-api-key`），不在網址裡，錯誤訊息不會帶出 key
 
 ### 程式
@@ -824,7 +825,7 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 | 檔案 | 做什麼 |
 |---|---|
 | `llm/LlmClient.java` | LLM 介面：要加 ChatGPT、Claude 就實作這個介面 |
-| `llm/GeminiClient.java` | 呼叫 Gemini generateContent API，取出回答文字（跳過「思考」部分） |
+| `llm/GeminiClient.java` | 呼叫 Gemini generateContent API，取出回答文字（跳過「思考」部分）；太忙時重試、改用備用模型，錯誤換成中文說明 |
 | `llm/LlmAnswerParser.java` | 把回答拆成一筆一筆網頁：容忍 `1.`、`1)`、Markdown 連結、粗體等各種寫法，同網址只算一次 |
 | `service/LlmCompareService.java` | 流程：本站搜尋 → 問 LLM → 同時下載 LLM 給的網址 → 算比較數字 |
 | `GET /api/llm-status`、`GET /api/llm-compare` | 前端用的 API |
@@ -834,5 +835,5 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 | 測試檔 | 驗證 |
 |---|---|
 | `LlmAnswerParserTest` | 要求的格式、Markdown 連結和粗體、各種編號、重複網址、沒有網址 |
-| `GeminiClientTest` | 回傳 JSON 取出文字、跳過思考、被擋或空回答時報錯 |
+| `GeminiClientTest` | 回傳 JSON 取出文字、跳過思考、被擋或空回答時報錯；503 重試一次、還是忙就換備用模型、全部失敗時中文訊息、key 錯誤不重試、模型不存在直接換下一個 |
 | `LlmCompareServiceTest` | 同網址／同網站／打不開／不相關網頁的判斷、比較數字、LLM 回答有快取 |

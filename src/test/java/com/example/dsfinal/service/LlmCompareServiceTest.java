@@ -15,6 +15,7 @@ import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.crawler.LinkTreeBuilder;
 import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.llm.LlmAnswer;
 import com.example.dsfinal.llm.LlmClient;
 import com.example.dsfinal.model.LlmCompareResponse;
 import com.example.dsfinal.model.LlmCompareResponse.LlmPage;
@@ -80,15 +81,15 @@ class LlmCompareServiceTest {
         }
 
         @Override
-        public String ask(String prompt) {
+        public LlmAnswer ask(String prompt) {
             calls.incrementAndGet();
             lastPrompt = prompt;
-            return """
+            return new LlmAnswer("""
                     1. A 站 | https://www.a.com/ | 同一個網址
                     2. B 站其他頁 | https://b.com/other | 同網站
                     3. 不存在 | https://fake.com/ | 編的（不確定）
                     4. 貓網站 | https://cat.com/ | 不相關
-                    柴犬是日本犬種。""";
+                    柴犬是日本犬種。""", "FakeLLM (backup-model)");
         }
     }
 
@@ -110,7 +111,7 @@ class LlmCompareServiceTest {
     void comparesBothTopLists() {
         LlmCompareResponse r = service.compare("柴犬", "pet-owner", "my", "zh-TW");
 
-        assertEquals("FakeLLM", r.llm());
+        assertEquals("FakeLLM (backup-model)", r.llm());   // 寫實際回答的模型
         assertTrue(llm.lastPrompt.contains("查詢：柴犬"));      // 和「複製 LLM 提示詞」同一段
         assertEquals(4, r.llmPages().size());
         assertEquals(3, r.ourPages().size());

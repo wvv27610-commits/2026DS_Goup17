@@ -15,6 +15,7 @@ import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.llm.LlmAnswer;
 import com.example.dsfinal.llm.LlmAnswerParser;
 import com.example.dsfinal.llm.LlmClient;
 import com.example.dsfinal.llm.LlmItem;
@@ -50,7 +51,7 @@ public class LlmCompareService {
     private final ProfileRegistry profiles;
     private final LanguageRegistry languages;
     private final HtmlKeywordExtractor pages;
-    private final TtlCache<String, String> answers;
+    private final TtlCache<String, LlmAnswer> answers;
 
     public LlmCompareService(LlmClient llm, SearchService searchService, ProfileRegistry profiles,
                              LanguageRegistry languages, HtmlKeywordExtractor pages,
@@ -81,12 +82,12 @@ public class LlmCompareService {
         Language uiLanguage = languages.get(languageCode);
         String prompt = LlmPromptBuilder.build(query, profiles.get(profileId, uiLanguage.code()), uiLanguage.code());
         String cacheKey = llm.name() + "\n" + prompt;
-        String answer = answers.get(cacheKey);
+        LlmAnswer answer = answers.get(cacheKey);
         if (answer == null) {
-            answer = llm.ask(prompt);
+            answer = llm.ask(prompt);   // 主要模型太忙時會自動改用備用模型
             answers.put(cacheKey, answer);
         }
-        List<LlmItem> items = LlmAnswerParser.parse(answer, TOP);
+        List<LlmItem> items = LlmAnswerParser.parse(answer.text(), TOP);
 
         // 3. 下載 LLM 給的網址（同時下載；計分用的身份和本站搜尋一樣，跟著查詢語言）
         Profile profile = profiles.get(profileId, searchService.queryLanguage(query, uiLanguage).code());
@@ -154,7 +155,8 @@ public class LlmCompareService {
         Metrics metrics = new Metrics(items.size(), reachable, containsQuery, sameUrls.size(), sameSites.size(),
                 reachable == 0 ? 0 : round(densitySum / reachable),
                 ourDensityCount == 0 ? 0 : round(ourDensitySum / ourDensityCount));
-        return new LlmCompareResponse(query, llm.name(), prompt, answer, llmPages, ourPages, metrics);
+        // llm 欄位寫實際回答的模型（可能是備用模型），報告才不會寫錯
+        return new LlmCompareResponse(query, answer.label(), prompt, answer.text(), llmPages, ourPages, metrics);
     }
 
     /** 網站 = 網域，去掉 www.（例如 https://www.dog.com/a → dog.com）；網址壞掉回傳空字串 */

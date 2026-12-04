@@ -11,6 +11,6 @@ public interface LlmClient {
     /** 有設定 API key 才能用 */
     boolean isEnabled();
 
-    /** 送出提示詞，回傳 LLM 的文字回答；失敗就丟例外 */
-    String ask(String prompt);
+    /** 送出提示詞，回傳 LLM 的回答（含實際用的模型）；失敗就丟例外，訊息要讓使用者看得懂 */
+    LlmAnswer ask(String prompt);
 }
