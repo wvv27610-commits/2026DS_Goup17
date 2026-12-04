@@ -1,0 +1,183 @@
+package com.example.dsfinal.service;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.example.dsfinal.crawler.HtmlKeywordExtractor;
+import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
+import com.example.dsfinal.language.Language;
+import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.llm.LlmAnswerParser;
+import com.example.dsfinal.llm.LlmClient;
+import com.example.dsfinal.llm.LlmItem;
+import com.example.dsfinal.model.LlmCompareResponse;
+import com.example.dsfinal.model.LlmCompareResponse.LlmPage;
+import com.example.dsfinal.model.LlmCompareResponse.Metrics;
+import com.example.dsfinal.model.LlmCompareResponse.OurPage;
+import com.example.dsfinal.model.SearchResponse;
+import com.example.dsfinal.model.SearchResult;
+import com.example.dsfinal.profile.Profile;
+import com.example.dsfinal.profile.ProfileRegistry;
+import com.example.dsfinal.scoring.SearchQuery;
+import com.example.dsfinal.util.Parallel;
+import com.example.dsfinal.util.TtlCache;
+
+/**
+ * Stage 6：同一個查詢，自動比較 LLM 和 Goo狗 Search 的前 10 名。
+ *
+ *   1. 用本站搜尋（有快取，剛搜過不會再花 API 額度）取前 10 名
+ *   2. 把「複製 LLM 提示詞」同一段提示詞送給 LLM（LlmPromptBuilder），拆出它列的網頁（LlmAnswerParser）
+ *   3. 實際下載 LLM 給的每個網址：打不打得開、身份關鍵字密度、有沒有出現查詢詞
+ *   4. 算兩邊的重疊：網址相同幾個、網站（網域）相同幾個
+ *
+ * LLM 的回答也快取（和搜尋同樣的 search.cache-minutes），重按不會再呼叫 API。
+ */
+@Service
+public class LlmCompareService {
+
+    static final int TOP = 10;
+
+    private final LlmClient llm;
+    private final SearchService searchService;
+    private final ProfileRegistry profiles;
+    private final LanguageRegistry languages;
+    private final HtmlKeywordExtractor pages;
+    private final TtlCache<String, String> answers;
+
+    public LlmCompareService(LlmClient llm, SearchService searchService, ProfileRegistry profiles,
+                             LanguageRegistry languages, HtmlKeywordExtractor pages,
+                             @Value("${search.cache-size:200}") int cacheSize,
+                             @Value("${search.cache-minutes:30}") int cacheMinutes) {
+        this.llm = llm;
+        this.searchService = searchService;
+        this.profiles = profiles;
+        this.languages = languages;
+        this.pages = pages;
+        this.answers = new TtlCache<>(cacheSize, cacheMinutes, TimeUnit.MINUTES);
+    }
+
+    public boolean isEnabled() {
+        return llm.isEnabled();
+    }
+
+    public String llmName() {
+        return llm.name();
+    }
+
+    public LlmCompareResponse compare(String query, String profileId, String scorerId, String languageCode) {
+        // 1. 本站前 10 名
+        SearchResponse ours = searchService.search(query, profileId, scorerId, languageCode);
+        List<SearchResult> ourTop = ours.results().subList(0, Math.min(TOP, ours.results().size()));
+
+        // 2. 問 LLM（提示詞用介面語言，和「複製 LLM 提示詞」一樣）
+        Language uiLanguage = languages.get(languageCode);
+        String prompt = LlmPromptBuilder.build(query, profiles.get(profileId, uiLanguage.code()), uiLanguage.code());
+        String cacheKey = llm.name() + "\n" + prompt;
+        String answer = answers.get(cacheKey);
+        if (answer == null) {
+            answer = llm.ask(prompt);
+            answers.put(cacheKey, answer);
+        }
+        List<LlmItem> items = LlmAnswerParser.parse(answer, TOP);
+
+        // 3. 下載 LLM 給的網址（同時下載；計分用的身份和本站搜尋一樣，跟著查詢語言）
+        Profile profile = profiles.get(profileId, searchService.queryLanguage(query, uiLanguage).code());
+        SearchQuery parsedQuery = SearchQuery.parse(query);
+        List<PageContent> contents = Parallel.map(items, item -> pages.fetch(item.url()));
+
+        // 4. 比較
+        Set<String> ourUrls = new HashSet<>();
+        Set<String> ourSites = new HashSet<>();
+        for (SearchResult r : ourTop) {
+            ourUrls.add(SearchService.normalizeUrl(r.url()));
+            ourSites.add(site(r.url()));
+        }
+        Set<String> llmUrls = new HashSet<>();
+        Set<String> llmSites = new HashSet<>();
+
+        List<LlmPage> llmPages = new ArrayList<>();
+        int reachable = 0;
+        int containsQuery = 0;
+        double densitySum = 0;
+        for (int i = 0; i < items.size(); i++) {
+            LlmItem item = items.get(i);
+            PageContent page = contents.get(i);
+            boolean ok = !page.isEmpty();
+            double density = 0;
+            boolean hasQuery = false;
+            if (ok) {
+                reachable++;
+                density = SearchService.pageStats(page.text(), true, profile).perHundredWords();
+                densitySum += density;
+                hasQuery = containsAll(parsedQuery, page.title() + " " + page.text());
+                if (hasQuery) {
+                    containsQuery++;
+                }
+            }
+            String url = SearchService.normalizeUrl(item.url());
+            String site = site(item.url());
+            llmUrls.add(url);
+            llmSites.add(site);
+            llmPages.add(new LlmPage(item.rank(), item.title(), item.url(), item.reason(), item.unsure(), ok,
+                    ourUrls.contains(url), ourSites.contains(site), round(density), hasQuery));
+        }
+
+        List<OurPage> ourPages = new ArrayList<>();
+        double ourDensitySum = 0;
+        int ourDensityCount = 0;
+        for (int i = 0; i < ourTop.size(); i++) {
+            SearchResult r = ourTop.get(i);
+            double density = 0;
+            if (r.stats() != null && r.stats().fromPage()) {
+                density = r.stats().perHundredWords();
+                ourDensitySum += density;
+                ourDensityCount++;
+            }
+            ourPages.add(new OurPage(i + 1, r.title(), r.url(), r.score(),
+                    llmUrls.contains(SearchService.normalizeUrl(r.url())), llmSites.contains(site(r.url())), round(density)));
+        }
+
+        Set<String> sameSites = new HashSet<>(ourSites);
+        sameSites.retainAll(llmSites);
+        sameSites.remove("");
+        Set<String> sameUrls = new HashSet<>(ourUrls);
+        sameUrls.retainAll(llmUrls);
+
+        Metrics metrics = new Metrics(items.size(), reachable, containsQuery, sameUrls.size(), sameSites.size(),
+                reachable == 0 ? 0 : round(densitySum / reachable),
+                ourDensityCount == 0 ? 0 : round(ourDensitySum / ourDensityCount));
+        return new LlmCompareResponse(query, llm.name(), prompt, answer, llmPages, ourPages, metrics);
+    }
+
+    /** 網站 = 網域，去掉 www.（例如 https://www.dog.com/a → dog.com）；網址壞掉回傳空字串 */
+    static String site(String url) {
+        try {
+            String host = URI.create(url.trim()).getHost();
+            return host == null ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    /** 每個查詢詞（OR 群組任一個）都有出現；排除詞不管 */
+    private static boolean containsAll(SearchQuery query, String text) {
+        for (List<String> group : query.groups()) {
+            if (!SearchQuery.groupIn(group, text)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double round(double value) {
+        return Math.round(value * 100) / 100.0;
+    }
+}

@@ -290,8 +290,8 @@ public class SearchService {
         return new SearchResult(a.title(), a.url(), longerSnippet, sources, bestRank, 0, null, thumbnail, null);
     }
 
-    /** 比對用：忽略 http/https、www、結尾的 / */
-    private static String normalizeUrl(String url) {
+    /** 比對用：忽略 http/https、www、結尾的 /（LlmCompareService 也用） */
+    static String normalizeUrl(String url) {
         return url.replaceFirst("^https?://(www\\.)?", "").replaceFirst("/$", "").toLowerCase();
     }
 
