@@ -18,23 +18,30 @@ import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.LinkTreeBuilder;
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
+import com.example.dsfinal.model.PageStats;
+import com.example.dsfinal.model.RelatedKeyword;
 import com.example.dsfinal.model.ScorerInfo;
 import com.example.dsfinal.model.SearchResponse;
 import com.example.dsfinal.model.SearchResult;
 import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileRegistry;
+import com.example.dsfinal.provider.ProviderResponse;
 import com.example.dsfinal.provider.SearchProvider;
+import com.example.dsfinal.scoring.KeywordMatcher;
 import com.example.dsfinal.scoring.ResultScorer;
 import com.example.dsfinal.scoring.ScoringContext;
 import com.example.dsfinal.scoring.SearchQuery;
 
 /**
  * 搜尋流程：
+ *   0. 偵測查詢是用哪個語言寫的（泰文、俄文…），用那個語言搜尋、補那個語言的「狗」、用那個語言的身份關鍵字
  *   1. 組出實際要搜尋的字串（加上前後綴；依查詢內容自動補「狗」，見 QueryExpander）
  *   2. 同時向所有已啟用的 SearchProvider 搜尋（帶上語言參數）
  *   3. 同一個網址出現在多個來源就合併成一筆
  *   4. 用使用者選的計分算法、依身份計分（Exact 不符合的排除）
  *   5. 排序：分數高的先 → 查詢詞出現在標題的先 → 原始名次好的先
+ *   6. 相關搜尋（搜尋引擎給的）和相關關鍵字（從前幾名內文挖的），見 Stage 4
  */
 @Service
 public class SearchService {
@@ -50,6 +57,10 @@ public class SearchService {
     private final String globalSuffix;
     private final Set<String> autoDogWords;
     private final String dogDictionaryProfile;
+    private final int relatedPages;
+    private final int relatedMinPages;
+    private final int relatedLimit;
+    private final boolean detectQueryLanguage;
 
     public SearchService(List<SearchProvider> providers,
                          Map<String, ResultScorer> scorers,
@@ -61,7 +72,11 @@ public class SearchService {
                          @Value("${search.query-prefix:}") String globalPrefix,
                          @Value("${search.query-suffix:}") String globalSuffix,
                          @Value("${search.auto-dog-words:狗,狗狗,犬,dog,dogs}") String autoDogWords,
-                         @Value("${search.dog-dictionary-profile:pet-owner}") String dogDictionaryProfile) {
+                         @Value("${search.dog-dictionary-profile:pet-owner}") String dogDictionaryProfile,
+                         @Value("${search.related.pages:5}") int relatedPages,
+                         @Value("${search.related.min-pages:2}") int relatedMinPages,
+                         @Value("${search.related.limit:8}") int relatedLimit,
+                         @Value("${search.detect-query-language:true}") boolean detectQueryLanguage) {
         this.providers = providers;
         this.profiles = profiles;
         this.languages = languages;
@@ -70,10 +85,20 @@ public class SearchService {
         this.globalPrefix = globalPrefix.trim();
         this.globalSuffix = globalSuffix.trim();
         this.dogDictionaryProfile = dogDictionaryProfile.trim();
+        this.relatedPages = relatedPages;
+        this.relatedMinPages = relatedMinPages;
+        this.relatedLimit = relatedLimit;
+        this.detectQueryLanguage = detectQueryLanguage;
         this.autoDogWords = new HashSet<>();
         for (String word : autoDogWords.split(",")) {
             if (!word.isBlank()) {
                 this.autoDogWords.add(word.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        // 每個語言的狗字（languages.json 的 dogWords）也是通用狗字：泰文查詢已經有「สุนัข」就不再補
+        for (Language language : languages.all()) {
+            for (String word : language.dogWords()) {
+                this.autoDogWords.add(word.toLowerCase(Locale.ROOT));
             }
         }
 
@@ -108,16 +133,18 @@ public class SearchService {
     /**
      * @param profileId    身份 id；沒給或找不到就用 profiles.json 的第一個
      * @param scorerId     計分算法的 id（@Component 的名字）；沒給或找不到就用 search.scorer 設定的預設算法
-     * @param languageCode 語言代碼（例如 zh-TW、en）；沒給或找不到就用 languages.json 的預設語言
+     * @param languageCode 介面語言代碼（例如 zh-TW、en）；沒給或找不到就用 languages.json 的預設語言。
+     *                     實際搜尋用的語言看查詢本身（見 queryLanguage），偵測不出來才用這個
      */
     public SearchResponse search(String query, String profileId, String scorerId, String languageCode) {
-        Language language = languages.get(languageCode);
+        Language uiLanguage = languages.get(languageCode);
+        Language language = queryLanguage(query, uiLanguage);
         Profile profile = profiles.get(profileId, language.code());
         String usedScorerId = (scorerId != null && scorers.containsKey(scorerId)) ? scorerId : defaultScorerId;
         ResultScorer scorer = scorers.get(usedScorerId);
 
         if (query == null || query.isBlank()) {
-            return new SearchResponse(List.of(), List.of(), "", usedScorerId, profile.id(), language.code());
+            return new SearchResponse(List.of(), List.of(), "", usedScorerId, profile.id(), uiLanguage.code());
         }
         String userQuery = query.trim();
         SearchQuery parsedQuery = SearchQuery.parse(userQuery);
@@ -128,13 +155,26 @@ public class SearchService {
 
         // 2 + 3. 所有來源同時搜尋，並合併重複網址
         List<String> warnings = new ArrayList<>();
-        List<SearchResult> merged = searchAllProviders(searchedQuery, language, warnings);
+        List<String> engineRelated = new ArrayList<>();
+        List<SearchResult> merged = searchAllProviders(searchedQuery, language, warnings, engineRelated);
 
-        // 4 + 5. 計分、排序
+        // 4 + 5. 計分、排序（順便算每筆的字數、關鍵字次數）
         List<SearchResult> results = scoreAndFilter(merged, ctx, scorer);
         results.sort(rankingOrder(parsedQuery));
 
-        return new SearchResponse(results, warnings, searchedQuery, usedScorerId, profile.id(), language.code());
+        // 6. 相關搜尋、相關關鍵字
+        List<String> relatedSearches = RelatedSearchCleaner.clean(
+                engineRelated, userQuery, addedWords(profile), relatedLimit);
+        List<RelatedKeyword> relatedKeywords = RelatedKeywordMiner.mine(
+                topTexts(results), profile, parsedQuery, autoDogWords, relatedMinPages, relatedLimit);
+
+        return new SearchResponse(results, warnings, searchedQuery, usedScorerId, profile.id(), uiLanguage.code(),
+                relatedSearches, relatedKeywords, language.code(), language.label());
+    }
+
+    /** 查詢用的語言：開啟偵測（search.detect-query-language）時看查詢本身，否則用介面語言 */
+    Language queryLanguage(String query, Language uiLanguage) {
+        return detectQueryLanguage ? languages.detectQueryLanguage(query, uiLanguage) : uiLanguage;
     }
 
 
@@ -158,6 +198,7 @@ public class SearchService {
      */
     private Set<String> dogWords(Language language) {
         Set<String> words = new HashSet<>(autoDogWords);
+        words.addAll(language.dogWords());
         for (Map.Entry<String, Double> entry : profiles.get(dogDictionaryProfile, language.code()).keywords().entrySet()) {
             if (entry.getValue() >= 2) {
                 words.add(entry.getKey());
@@ -172,13 +213,14 @@ public class SearchService {
      * 所有啟用的來源同時搜尋。
      * 單一來源失敗只會加一則警告；全部失敗才丟出例外。
      */
-    private List<SearchResult> searchAllProviders(String searchedQuery, Language language, List<String> warnings) {
+    private List<SearchResult> searchAllProviders(String searchedQuery, Language language, List<String> warnings,
+                                                  List<String> related) {
         List<SearchProvider> enabled = providers.stream().filter(SearchProvider::isEnabled).toList();
         if (enabled.isEmpty()) {
             throw new IllegalStateException("沒有可用的搜尋來源：請設定 SERPAPI_KEY、BRAVE_API_KEY 或 TAVILY_API_KEY（見 .env.example）");
         }
 
-        List<CompletableFuture<List<SearchResult>>> tasks = new ArrayList<>();
+        List<CompletableFuture<ProviderResponse>> tasks = new ArrayList<>();
         for (SearchProvider provider : enabled) {
             tasks.add(CompletableFuture.supplyAsync(() -> searchOne(provider, searchedQuery, language)));
         }
@@ -186,9 +228,11 @@ public class SearchService {
         Map<String, SearchResult> byUrl = new LinkedHashMap<>();
         for (int i = 0; i < tasks.size(); i++) {
             try {
-                for (SearchResult r : tasks.get(i).join()) {
+                ProviderResponse response = tasks.get(i).join();
+                for (SearchResult r : response.results()) {
                     byUrl.merge(normalizeUrl(r.url()), r, SearchService::combine);
                 }
+                related.addAll(response.relatedSearches());
             } catch (Exception e) {
                 warnings.add(errorMessage(e, enabled.get(i)));
             }
@@ -200,9 +244,9 @@ public class SearchService {
         return new ArrayList<>(byUrl.values());
     }
 
-    private static List<SearchResult> searchOne(SearchProvider provider, String query, Language language) {
+    private static ProviderResponse searchOne(SearchProvider provider, String query, Language language) {
         try {
-            return provider.search(query, language);
+            return provider.searchWithRelated(query, language);
         } catch (Exception e) {
             throw new RuntimeException(provider.name() + "：" + e.getMessage(), e);
         }
@@ -224,7 +268,7 @@ public class SearchService {
         String longerSnippet = b.snippet().length() > a.snippet().length() ? b.snippet() : a.snippet();
         int bestRank = Math.min(a.rank(), b.rank());
         String thumbnail = a.thumbnail().isEmpty() ? b.thumbnail() : a.thumbnail();
-        return new SearchResult(a.title(), a.url(), longerSnippet, sources, bestRank, 0, null, thumbnail);
+        return new SearchResult(a.title(), a.url(), longerSnippet, sources, bestRank, 0, null, thumbnail, null);
     }
 
     /** 比對用：忽略 http/https、www、結尾的 / */
@@ -244,8 +288,58 @@ public class SearchService {
         return results.parallelStream()
                 .filter(r -> scorer.accept(ctx, r))
                 .map(r -> r.withScore(scorer.score(ctx, r))
-                           .withLinkTree(linkTrees.cached(r.url(), ctx.profile())))
+                           .withLinkTree(linkTrees.cached(r.url(), ctx.profile()))
+                           .withStats(stats(r, ctx.profile())))
                 .collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    /** 每筆結果的字數和關鍵字次數（網頁已經在快取裡，不會再下載） */
+    private PageStats stats(SearchResult r, Profile profile) {
+        PageContent page = pageFetcher.fetch(r.url());
+        boolean fromPage = !page.text().isEmpty();
+        return pageStats(fromPage ? page.text() : r.snippet(), fromPage, profile);
+    }
+
+    /**
+     * 字數 T（同 MyScorer 的算法）和正權重關鍵字出現的總次數。
+     * 字典包含所有關鍵字和排除詞，最長匹配才不會把「熱狗」算成「狗」。
+     */
+    static PageStats pageStats(String text, boolean fromPage, Profile profile) {
+        Set<String> dictionary = new HashSet<>(profile.keywords().keySet());
+        dictionary.addAll(profile.stopwords());
+        int keywords = 0;
+        for (Map.Entry<String, Integer> e : KeywordMatcher.count(text, dictionary).entrySet()) {
+            Double weight = profile.keywords().get(e.getKey());
+            if (weight != null && weight > 0) {
+                keywords += e.getValue();
+            }
+        }
+        return new PageStats(KeywordMatcher.textLength(text), keywords, fromPage);
+    }
+
+    // ===== 6. 相關搜尋、相關關鍵字 =====
+
+    /** 排序後前 relatedPages 筆的內文（下載失敗的用摘要） */
+    private List<String> topTexts(List<SearchResult> results) {
+        List<String> texts = new ArrayList<>();
+        for (SearchResult r : results.subList(0, Math.min(relatedPages, results.size()))) {
+            String text = pageFetcher.fetch(r.url()).text();
+            texts.add(text.isEmpty() ? r.snippet() : text);
+        }
+        return texts;
+    }
+
+    /** 我們自動加上的字：全域前後綴、身份前後綴、通用狗字（相關搜尋要把它們拿掉） */
+    private Set<String> addedWords(Profile profile) {
+        Set<String> words = new HashSet<>(autoDogWords);
+        for (String part : List.of(globalPrefix, globalSuffix, profile.queryPrefix(), profile.querySuffix())) {
+            for (String token : part.trim().split("\\s+")) {
+                if (!token.isBlank()) {
+                    words.add(token);
+                }
+            }
+        }
+        return words;
     }
 
     /**

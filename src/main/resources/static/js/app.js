@@ -3,6 +3,8 @@ const MAX_TITLE_LENGTH = 100;
 const MAX_URL_LENGTH = 120;
 const MAX_SNIPPET_LENGTH = 200;
 const LANG_STORAGE_KEY = 'goodog.lang';
+// Stage 6：複製幾筆結果去和 LLM 比較
+const COMPARE_COUNT = 10;
 
 // ===== 頁面元素 =====
 const form = document.getElementById('search-form');
@@ -24,6 +26,12 @@ const lightboxPage = document.getElementById('lightbox-page');
 const lightboxOriginal = document.getElementById('lightbox-original');
 const lightboxPrev = document.getElementById('lightbox-prev');
 const lightboxNext = document.getElementById('lightbox-next');
+const relatedEl = document.getElementById('related');
+const compareEl = document.getElementById('compare');
+const copyPromptBtn = document.getElementById('copy-prompt');
+const copyResultsBtn = document.getElementById('copy-results');
+const compareNoteEl = document.getElementById('compare-note');
+const copyFallbackEl = document.getElementById('copy-fallback');
 
 // ===== 狀態 =====
 const params = new URLSearchParams(location.search);
@@ -49,6 +57,9 @@ let searchSeq = 0;
 // 目前圖片分頁的結果，和預覽視窗正在看第幾張
 let imageResults = [];
 let lightboxIndex = -1;
+// 上一次網頁搜尋的查詢和結果（Stage 6 複製用）
+let lastQuery = '';
+let lastResults = [];
 
 // ===== 小工具 =====
 function escapeHtml(value) {
@@ -262,6 +273,7 @@ function clearResults() {
   document.body.classList.remove('has-results');
   statusEl.textContent = '';
   resultsEl.innerHTML = '';
+  hideExtras();
 }
 
 // ===== 計分算法切換 =====
@@ -308,12 +320,17 @@ async function doSearch(q) {
     scorer: scorer ? scorerText(scorer).name : t('defaultName')
   });
   resultsEl.innerHTML = '';
+  hideExtras();
 
   try {
     const data = await fetchSearch(q);
     if (seq !== searchSeq) return;
     statusEl.textContent = buildStatusText(q, data);
     resultsEl.innerHTML = data.results.map(renderResult).join('');
+    lastQuery = q;
+    lastResults = data.results;
+    renderRelated(q, data);
+    showCompare();
   } catch (err) {
     if (seq !== searchSeq) return;
     statusEl.textContent = t('searchFailed', { message: err.message });
@@ -334,10 +351,14 @@ async function fetchSearch(q) {
   return res.json();
 }
 
-function buildStatusText(q, { results, warnings, searchedQuery }) {
+function buildStatusText(q, { results, warnings, searchedQuery, language, queryLanguage, queryLanguageLabel }) {
   let text = results.length
     ? t('found', { count: results.length, q })
     : t('notFound', { q });
+  // 輸入泰文、俄文等：後端偵測到查詢語言，就用那個語言搜尋
+  if (queryLanguage && queryLanguage !== language && queryLanguageLabel) {
+    text += t('queryLanguage', { label: queryLanguageLabel });
+  }
   if (searchedQuery && searchedQuery !== q) {
     text += t('actualQuery', { query: searchedQuery });
   }
@@ -364,10 +385,117 @@ function renderResult(r) {
       <div class="score">
         score: ${Number(r.score).toFixed(2)} · ${escapeHtml(t('resultSources'))}: ${escapeHtml(r.sources.join(', '))} · ${escapeHtml(t('resultRank'))}: ${r.rank}
       </div>
+      ${renderStats(r.stats)}
       ${renderLinkTree(r.linkTree)}
       </div>
       ${thumbHtml}
     </div>`;
+}
+
+/** 字數和身份關鍵字次數（提案畫面示意的統計列）；計分前沒有就不顯示 */
+function renderStats(stats) {
+  if (!stats) return '';
+  const per = stats.words ? (stats.keywords * 100 / stats.words).toFixed(1) : '0.0';
+  const text = t('statsLine', {
+    words: Number(stats.words).toLocaleString(),
+    keywords: Number(stats.keywords).toLocaleString(),
+    per
+  }) + (stats.fromPage ? '' : t('statsSnippetOnly'));
+  return `<div class="stats">${escapeHtml(text)}</div>`;
+}
+
+// ===== Stage 4：相關搜尋、相關關鍵字 =====
+function renderRelated(q, data) {
+  const searches = data.relatedSearches || [];
+  const keywords = data.relatedKeywords || [];
+  const rows = [];
+  if (searches.length) {
+    rows.push(renderRelatedRow(t('relatedSearches'), searches.map(s =>
+      `<button type="button" class="related-chip" data-q="${escapeHtml(s)}">${escapeHtml(s)}</button>`)));
+  }
+  if (keywords.length) {
+    rows.push(renderRelatedRow(t('relatedKeywords'), keywords.map(k => {
+      const title = t('relatedKeywordTitle', { pages: k.pages, count: k.count, weight: k.weight });
+      return `<button type="button" class="related-chip keyword" data-q="${escapeHtml(q + ' ' + k.word)}"
+        title="${escapeHtml(title)}">+ ${escapeHtml(k.word)}</button>`;
+    })));
+  }
+  relatedEl.innerHTML = rows.join('');
+  relatedEl.hidden = rows.length === 0;
+}
+
+function renderRelatedRow(label, chips) {
+  return `<div class="related-row"><span class="related-label">${escapeHtml(label)}</span>${chips.join('')}</div>`;
+}
+
+/** 按相關搜尋或相關關鍵字：放進搜尋框，直接搜尋 */
+function onRelatedClick(event) {
+  const chip = event.target.closest('.related-chip');
+  if (!chip) return;
+  input.value = chip.dataset.q;
+  updateUrl();
+  doSearch(chip.dataset.q);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ===== Stage 6：和 LLM 比較 =====
+function showCompare() {
+  compareEl.hidden = false;
+  copyResultsBtn.disabled = lastResults.length === 0;
+  compareNoteEl.textContent = '';
+  copyFallbackEl.hidden = true;
+}
+
+function hideExtras() {
+  relatedEl.hidden = true;
+  relatedEl.innerHTML = '';
+  compareEl.hidden = true;
+  copyFallbackEl.hidden = true;
+}
+
+/** 向後端拿提示詞（身份關鍵字和權重在後端），再複製 */
+async function onCopyPrompt() {
+  if (!lastQuery) return;
+  let url = '/api/llm-prompt?q=' + encodeURIComponent(lastQuery);
+  if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
+  if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+    await copyText(data.prompt, t('copiedPrompt'));
+  } catch (err) {
+    compareNoteEl.textContent = t('copyFailed', { message: err.message });
+  }
+}
+
+/** 本站前 10 名：「名次. 標題 | 網址 | 分數」，和 LLM 回答的格式一樣，方便逐筆對照 */
+function onCopyResults() {
+  const profile = currentProfile();
+  const lines = [t('copyResultsHeader', {
+    n: Math.min(COMPARE_COUNT, lastResults.length),
+    q: lastQuery,
+    profile: profile ? profile.name : t('defaultName')
+  })];
+  lastResults.slice(0, COMPARE_COUNT).forEach((r, i) => {
+    lines.push(`${i + 1}. ${r.title} | ${r.url} | score ${Number(r.score).toFixed(2)}`);
+  });
+  copyText(lines.join('\n'), t('copiedResults'));
+}
+
+/** 複製到剪貼簿；瀏覽器不允許時，顯示文字框讓使用者自己按 Ctrl+C */
+async function copyText(text, doneMessage) {
+  try {
+    await navigator.clipboard.writeText(text);
+    copyFallbackEl.hidden = true;
+    compareNoteEl.textContent = doneMessage;
+  } catch {
+    copyFallbackEl.value = text;
+    copyFallbackEl.hidden = false;
+    copyFallbackEl.focus();
+    copyFallbackEl.select();
+    compareNoteEl.textContent = t('copyManually');
+  }
 }
 
 // ===== 搜尋類型（網頁／圖片）=====
@@ -398,6 +526,7 @@ async function doImageSearch(q) {
   const profile = currentProfile();
   statusEl.textContent = t('searchingImages', { profile: profile ? profile.name : t('defaultName') });
   resultsEl.innerHTML = '';
+  hideExtras();
   imageResults = [];
 
   try {
@@ -544,7 +673,8 @@ function renderLinkTree(tree) {
   const summary = t('treeSummary', {
     links: tree.linkCount,
     related: tree.relatedCount,
-    ratio: (tree.relatedRatio * 100).toFixed(1)
+    ratio: (tree.relatedRatio * 100).toFixed(1),
+    fetched: tree.fetchedCount ?? 0
   });
   const rootKeywords = formatKeywordCounts(tree.root.keywordCounts);
   return `
@@ -606,6 +736,9 @@ modeTabsEl.addEventListener('click', onModeClick);
 resultsEl.addEventListener('click', onResultsClick);
 resultsEl.addEventListener('error', onImageError, true);   // error 事件不會往上傳，要用 capture
 lightboxEl.addEventListener('click', onLightboxClick);
+relatedEl.addEventListener('click', onRelatedClick);
+copyPromptBtn.addEventListener('click', onCopyPrompt);
+copyResultsBtn.addEventListener('click', onCopyResults);
 document.addEventListener('keydown', onKeydown);
 
 // 先決定語言，再載入介面文字、身份和計分算法；網址有 ?q=xxx 時再自動搜尋

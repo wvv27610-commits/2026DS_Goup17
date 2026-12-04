@@ -44,7 +44,8 @@ public class ImageSearchService {
      * @param languageCode 語言代碼；沒給或找不到就用預設語言
      */
     public ImageResponse search(String query, String profileId, String languageCode) {
-        Language language = languages.get(languageCode);
+        // 和網頁搜尋一樣：查詢是泰文就用泰文搜（見 SearchService.queryLanguage）
+        Language language = searchService.queryLanguage(query, languages.get(languageCode));
         Profile profile = profiles.get(profileId, language.code());
 
         if (query == null || query.isBlank()) {

@@ -23,6 +23,8 @@
 13. [評分規則（提案第 2 節）](#13-評分規則提案第-2-節)
 14. [內文擷取與 LRU 快取](#14-內文擷取與-lru-快取)
 15. [圖片模式](#15-圖片模式)
+16. [結果統計、相關搜尋（Stage 4）、和 LLM 比較（Stage 6）](#16-結果統計相關搜尋stage-4和-llm-比較stage-6)
+17. [老師的三點要求：外部搜尋引擎、Sublink、多語言輸入](#17-老師的三點要求外部搜尋引擎sublink多語言輸入)
 
 ---
 
@@ -114,10 +116,14 @@ src/main/java/com/example/dsfinal/
 ├── service/
 │   ├── SearchService.java               流程：組查詢 → 搜尋 → 合併 → 計分 → 排序
 │   ├── QueryExpander.java               自動補「狗」（第 13 節）
+│   ├── RelatedKeywordMiner.java         相關關鍵字（第 16 節）
+│   ├── RelatedSearchCleaner.java        整理相關搜尋（第 16 節）
+│   ├── LlmPromptBuilder.java            和 LLM 比較的提示詞（第 16 節）
 │   └── ImageSearchService.java          圖片搜尋流程（第 15 節）
 ├── provider/                          ★ 搜尋來源
 │   ├── SearchProvider.java              接口（所有來源都要實作它）
-│   ├── SerpApiGoogleProvider.java       Google（透過 SerpApi）
+│   ├── SerpApiGoogleProvider.java       Google（透過 SerpApi，含相關搜尋）
+│   ├── ProviderResponse.java            一次搜尋的結果 + 相關搜尋
 │   ├── BraveSearchProvider.java         Brave
 │   ├── TavilySearchProvider.java        Tavily
 │   └── SerpApiImageProvider.java        Google 圖片（第 15 節，不參與網頁搜尋的合併和計分）
@@ -138,12 +144,13 @@ src/main/java/com/example/dsfinal/
 │   └── LinkTree.java、LinkNode.java     連結樹的資料結構
 ├── profile/                           身份（Profile、ProfileGroup、ProfileRegistry、ProfileLocalizer）
 ├── language/                          語言（Language、LanguageRegistry）
-└── model/                             資料格式（SearchResult、SearchResponse、ScorerInfo、ImageResult、ImageResponse）
+└── model/                             資料格式（SearchResult、SearchResponse、PageStats、RelatedKeyword、ScorerInfo、ImageResult、ImageResponse）
 
 src/main/resources/
 ├── application.properties             設定檔
 ├── profiles.json、profiles.en.json    身份和關鍵字權重（中文／英文）
-├── languages.json                     支援的語言
+├── profiles.th.json、profiles.ru.json 泰文／俄文的身份關鍵字（第 17 節）
+├── languages.json                     支援的語言（介面語言 + 只用來搜尋的語言）
 └── static/                            網頁
     ├── index.html
     ├── js/app.js
@@ -190,7 +197,7 @@ src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scorin
 
 | id | 名稱 | 做什麼 |
 |---|---|---|
-| `my` | Goo狗 評分公式（預設） | **Score = D + Q + L**，並排除不符合查詢的結果（見下） |
+| `my` | Goo狗 評分公式（預設） | **Score = D + Q + L + S**，並排除不符合查詢的結果（見下） |
 | `default` | 簡單計分 | 標題出現查詢詞一次 +3、摘要出現一次 +1；只看標題和摘要，不看身份 |
 | `Weight` | 只算權重 | 只算密度分數 D（身份關鍵字的權重），沒有 Q、L，也不排除結果 |
 | `Empty` | 不計分 | 每筆都是 0 分，所以排序只剩同分規則（查詢詞在標題的先，再比搜尋引擎的原始名次） |
@@ -202,6 +209,7 @@ src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scorin
 - **D 密度分數**：身份字典的每個關鍵字，`出現次數 × 權重 ÷ 內文字數 × 100`，每個關鍵字最多加或扣 `scoring.c` 分，再全部加起來。內文字數至少算 `scoring.t-min`（避免短網頁分數暴衝）。查詢裡用 `-詞` 排除的詞，權重是 `scoring.not-weight`。
 - **Q 查詢分數**：每個查詢詞，出現在標題 +2、出現在內文 +1，全部平均；有 2 個以上的詞而且全部出現，再 +1。
 - **L 連結分數**：`L_max × 相關連結 ÷ 所有連結`（連結越深權重越小），見第 11 節。
+- **S 子網頁分數**：有下載的子網頁（sublink）各自算 D，取加權平均再乘 `scoring.sublink-weight`（β，預設 0.5），見第 11、17 節。
 - **排除（`accept`）**：`"詞組"` 沒有完整出現、或任一個查詢詞沒出現在標題或內文，這筆就不顯示，見第 13 節。
 
 內文是下載網頁後取出的主要內容（第 14 節）；下載失敗就退回用搜尋結果的摘要。參數都在 `application.properties` 的 `scoring.*`。
@@ -383,14 +391,18 @@ public class MySearchProvider implements SearchProvider {
 - 要是**完整的單字**才算：`cat` 不會在 category 裡被算到，`dog` 不會在 hotdog 裡被算到
 - 字尾可以多一個 s 或 es：`vaccine` 也會算到 vaccines。但 puppy → puppies、allergy → allergies 這種變化要另外列
 - 要排除的片語寫在 `stopwords`，例如 `"hot dog"`
+- 俄文、希臘文詞尾可以多 0～3 個字母（格變化），所以俄文關鍵字寫**詞幹**，例如 `собак` 會算到 собака、собаки、собаками
+- 中文、日文、韓文、泰文、阿拉伯文沒有單字邊界，連續出現就算；誤判用 `stopwords` 擋，例如泰文 `หมาย`（意思）擋掉 `หมา`（狗）
 
 ### 新增一種語言（例如日文）
 
-1. `languages.json` 加一筆：`{"code": "ja", "label": "日本語", "googleHl": "ja", "googleGl": "tw", "braveLang": "jp", "braveCountry": "tw"}`
+1. `languages.json` 加一筆：`{"code": "ja", "label": "日本語", "googleHl": "ja", "googleGl": "tw", "braveLang": "jp", "braveCountry": "tw", "dogWords": ["犬", "子犬"]}`
 2. 新增 `profiles.ja.json`（格式和 `profiles.en.json` 一樣）
 3. 複製 `static/i18n/en.json` 成 `ja.json` 並翻譯
 
 不用改任何 Java 程式。
+
+**只要「輸入這個語言能搜尋」、不需要介面翻譯**：第 1 步加 `"ui": false` 就好，第 2、3 步可以省略（見第 17 節）。目前日文、韓文、越南文、西班牙文、法文、德文、阿拉伯文、印地文就是這樣設定的。
 
 ### 測試
 
@@ -412,7 +424,7 @@ public class MySearchProvider implements SearchProvider {
 1. 根節點是搜尋結果的網頁本身（第 0 層）
 2. 用 **BFS** 一層一層展開：**Queue** 放等著展開的網頁，**HashSet visited** 記錄看過的網址，連回首頁或互相連結也不會重複
 3. 只收**同網站**的網頁連結（圖片、PDF 等檔案跳過）
-4. 第 1 層的網頁會下載，用來找第 2 層；第 2 層只看連結文字，不下載
+4. 第 1 層的網頁會下載（**相關連結優先**，每頁最多 `expand-per-page` 個），內文關鍵字算進子網頁分數 S，也用來找第 2 層；第 2 層只看連結文字，不下載
 5. 連結文字或網址裡有身份的正權重關鍵字，就算「相關連結」
 
 **公式**
@@ -431,7 +443,8 @@ d 是連結在第幾層，第 1 層權重 1、第 2 層權重 1/2。L 一定介�
 |---|---|---|
 | `scoring.tree.max-depth` | 2 | 最多展開幾層 |
 | `scoring.tree.max-links-per-page` | 30 | 每頁最多記錄幾個連結 |
-| `scoring.tree.expand-per-page` | 3 | 每頁最多下載幾個子網頁去找下一層，**搜尋太慢就調小** |
+| `scoring.tree.expand-per-page` | 3 | 每頁最多下載幾個子網頁（相關的優先）計分並找下一層，**搜尋太慢就調小** |
+| `scoring.sublink-weight` | 0.5 | 子網頁分數 S 的比重 β；設 0 就不算子網頁內容 |
 | `scoring.tree.cache-size` | 256 | 最多記住幾棵樹（LRU 快取，超過就丟掉最久沒用的） |
 
 測試在 `src/test/java/.../crawler/LinkTreeBuilderTest.java`，用一個假的小網站驗證樹的形狀和 L 的手算結果（2.5 ÷ 6.5）。
@@ -546,3 +559,168 @@ d 是連結在第幾層，第 1 層權重 1、第 2 層權重 1/2。L 一定介�
 **一般的網頁結果**：如果 SerpApi 的結果本來就附了縮圖，網頁分頁會在右邊顯示小縮圖；沒附就跟以前一樣。這不會多呼叫任何 API。
 
 測試在 `SerpApiImageProviderTest.java`，用假的 SerpApi JSON 驗證欄位對應、缺欄位的處理、數量上限和「沒有結果不算錯誤」。
+
+---
+
+## 16. 結果統計、相關搜尋（Stage 4）、和 LLM 比較（Stage 6）
+
+### 每筆結果的統計
+
+每筆結果的分數下方多一行：`字數 2,384 · 身份關鍵字出現 57 次（每百字 2.4 次）`（提案畫面示意的統計列）。
+
+- **字數**：和 MyScorer 算 T 的方法一樣（中文以字計、英文以單字計）
+- **身份關鍵字次數**：目前身份裡**正權重**的關鍵字出現的總次數，用 Trie 最長匹配（「熱狗」不算「狗」）
+- 網頁下載失敗時只能統計摘要，後面會註明「（網頁無法下載，只統計摘要）」
+- 計分時網頁已經下載在 LRU 快取裡，**不會多下載**。程式在 `SearchService.pageStats`，結果放在 `SearchResult.stats`
+
+### 相關搜尋、相關關鍵字（Stage 4：語意分析）
+
+搜尋結果上方會出現兩排按鈕，按下去就直接搜尋：
+
+| | 來源 | 按下去搜尋 |
+|---|---|---|
+| **相關搜尋** | Google 頁面最下方的「相關搜尋」（SerpApi 的 `related_searches`，同一次 API 呼叫，**不多花額度**） | 那個查詢 |
+| **相關關鍵字** | 從排序後**前 5 名**網頁的內文挖出來（`RelatedKeywordMiner`） | 原本的查詢 + 這個詞，例如「柴犬 散步」 |
+
+**相關關鍵字怎麼挑**（滑鼠移到按鈕上會顯示數字）：
+
+1. 每個網頁用 `KeywordMatcher`（Trie 最長匹配）數身份關鍵字
+2. 用 `HashMap` 累計每個詞出現在**幾個網頁**（文件頻率 df）和總次數
+3. 去掉負權重詞、排除詞、和查詢詞重疊的詞（搜「柴犬」不會建議「柴犬」）、通用狗字（狗、dog）
+4. 至少要出現在 2 個網頁（只有 1 個網頁提到可能是巧合）
+5. 用大小為 k 的 **min-heap（`PriorityQueue`）** 取前 k 名：df 多的先 → 權重高的先 → 總次數多的先。堆頂是目前最差的一個，新的詞比它好就換掉，時間 O(n log k)
+
+**相關搜尋的整理**（`RelatedSearchCleaner`）：我們送出的查詢有身份附加字（例如「柴犬 狗 飼養」），Google 回的相關搜尋也常帶著這些字；點下去時又會再加一次，所以先把「我們加的、使用者沒輸入的」詞拿掉，再去掉空的、重複的、和原查詢一樣的。
+
+目前只有 SerpApi 提供相關搜尋；Brave、Tavily 只有相關關鍵字。其他來源要提供的話，覆寫 `SearchProvider.searchWithRelated`，回傳 `ProviderResponse(結果, 相關搜尋)`。
+
+**設定**（`application.properties`，不寫就用預設值）：
+
+```properties
+# 從前幾名網頁挖相關關鍵字
+search.related.pages=5
+# 至少出現在幾個網頁
+search.related.min-pages=2
+# 相關搜尋、相關關鍵字各最多幾個
+search.related.limit=8
+```
+
+### 和 LLM 比較（Stage 6）
+
+網頁搜尋完，結果上方有兩個按鈕：
+
+- **複製 LLM 提示詞**：產生一段提示詞（`LlmPromptBuilder`），內容有查詢、身份名稱和說明、這個身份權重最高的 12 個關鍵字（含權重）、要避開的主題，並要求 LLM 用「`名次. 標題 | 網址 | 理由`」的格式列出 10 個網頁、**不要編造網址**。網站語言是中文就用中文模板，其他用英文
+- **複製本站前 10 名**：用同樣的格式（`名次. 標題 | 網址 | score`）複製我們的結果，方便逐筆對照
+
+這兩個按鈕**不會呼叫任何 LLM，也不花 API 額度**；瀏覽器不允許自動複製時，會顯示文字框讓你按 Ctrl+C。
+
+**建議的比較方式**（期末報告用）：
+
+1. 選 10 個左右的查詢，涵蓋不同身份（例如「柴犬 掉毛」寵物主人、「狗 嘔吐」狗狗健康、「領養 台北」寵物領養）
+2. 每個查詢：按「複製 LLM 提示詞」貼到 ChatGPT、Claude、Gemini，再按「複製本站前 10 名」
+3. 每個查詢記錄：
+   - **重疊數**：兩邊前 10 名有幾個網址相同（同網站不同頁算不同）
+   - **有效網址比例**：LLM 給的網址實際點開有幾個打得開（LLM 可能編造網址，我們的結果一定是真的網頁）
+   - **狗狗相關**：兩邊各有幾筆真的和狗、和這個身份有關
+   - **時效**：LLM 有資料截止日期，搜尋引擎是即時的
+4. 做成表格放進報告，最後整理兩邊各自的優缺點
+
+**API**：`GET /api/llm-prompt?q=關鍵字&profile=身份id&lang=語言` → `{"prompt": "...", "profile": "...", "language": "..."}`；`q` 是空的回 400。
+
+### 測試
+
+| 測試檔 | 驗證 |
+|---|---|
+| `PageStatsTest` | 字數、正權重關鍵字次數，排除詞和負權重不算 |
+| `RelatedKeywordMinerTest` | df 排序、去掉查詢詞／通用狗字／負權重／排除詞／NOT 詞、top-k |
+| `RelatedSearchCleanerTest` | 拿掉我們加的字、保留使用者自己輸入的、去重複、數量上限 |
+| `SerpApiGoogleProviderTest` | 用假的 SerpApi JSON 驗證結果和 `related_searches` 的解析 |
+| `LlmPromptBuilderTest` | 中英文模板、關鍵字照權重排序、數量上限 |
+
+---
+
+## 17. 老師的三點要求：外部搜尋引擎、Sublink、多語言輸入
+
+### 1. 呼叫外部搜尋引擎，不預先固定網站
+
+**本專案沒有任何預設的網站清單**，也沒有用 `site:` 限制網域：
+
+- 每次搜尋都即時呼叫外部搜尋引擎：SerpApi（Google）、Brave、Tavily（`provider/` 套件，有設定 key 的都會同時呼叫）
+- 候選網頁**全部來自搜尋引擎當下的結果**，再由我們下載網頁、計分、重新排序（`SearchService.searchAllProviders` → `scoreAndFilter`）
+- 身份只會在查詢後面補幾個字（例如「狗 飼養」），用來縮小主題，不會指定網站
+- 沒有設定任何 API key 時，搜尋會直接回報錯誤，不會退回用固定網站
+
+### 2. Sublink（子網頁）
+
+每筆結果都會建一棵連結樹（第 11 節），**子網頁的內容也算分**：
+
+1. 從結果網頁上的同網站連結中挑子網頁下載：**連結文字或網址含身份關鍵字的優先**（例如「柴犬飼養」排在「關於我們」「隱私權政策」前面），每頁最多 `scoring.tree.expand-per-page` 個
+2. 每個下載到的子網頁 v，用和 D 同一個公式算自己的密度分數 D(v)
+3. 子網頁分數
+
+```
+S = β × Σᵥ ( D(v) ÷ d ) ÷ Σᵥ ( 1 ÷ d )        （d = 子網頁在第幾層，β = scoring.sublink-weight，預設 0.5）
+```
+
+   也就是子網頁 D 的加權平均乘上 β：**子網頁越多不會無限加分**，也不會蓋過網頁本身的 D
+
+4. 總分 **Score = D + Q + L + S**
+   - L 看「有多少子連結和主題相關」（連結文字）
+   - S 看「子網頁內文實際講了多少主題」（內文關鍵字）
+
+連結樹展開後，每個有下載的子網頁旁邊會列出它的關鍵字次數；摘要列會顯示「下載 N 個子網頁計分」。
+子網頁本來就會下載（用來找第 2 層），所以 **S 不會多下載任何網頁**。
+
+### 3. 輸入中文、英文、泰文、俄文等都能搜尋
+
+以前不管輸入什麼語言，都用介面語言搜尋：輸入泰文 `อาหาร` 會送出 `"อาหาร" 狗 飼養`、Google 用中文介面搜，結果很差。現在**看查詢本身是什麼語言**：
+
+**① 偵測查詢語言**（`language/QueryLanguageDetector.java`）：看 Unicode 文字系統
+
+| 輸入 | 判斷 | 輸入 | 判斷 |
+|---|---|---|---|
+| 漢字 | 中文 zh-TW | 泰文字母 | 泰文 th |
+| 有平假名／片假名 | 日文 ja | 西里爾字母 | 俄文 ru |
+| 韓文 | 韓文 ko | 阿拉伯字母 | 阿拉伯文 ar |
+| 天城文 | 印地文 hi | 只有拉丁字母 | 看特殊字母（đ ơ → 越南文、ß ü → 德文、ñ → 西班牙文、ç è → 法文）或查詢裡的「狗」（perro → 西班牙文、chien → 法文），都沒有就是英文 |
+
+混合查詢取「拉丁字母以外最多的那種」，所以「柴犬 DIY」還是中文、`ร้านอาหาร pet friendly` 還是泰文。偵測到 `languages.json` 沒有的語言（例如希臘文）就用英文；只有數字、符號就用介面語言。
+
+**② 用那個語言搜尋**：Google 的 `hl`、Brave 的 `search_lang` 換成那個語言（`languages.json`），圖片分頁也一樣。
+
+**③ 補那個語言的「狗」和身份關鍵字**
+
+| 輸入（身份：寵物主人） | 實際送出 |
+|---|---|
+| `柴犬` | `柴犬 飼養` |
+| `shiba inu` | `shiba inu care` |
+| `อาหาร`（泰文：食物） | `"อาหาร" อาหารสุนัข การเลี้ยง` |
+| `корм для собаки`（俄文：狗飼料） | `корм для собаки уход` |
+| `しつけ`（日文：教養） | `"しつけ" 犬` |
+| `comida para perro`（西班牙文） | `comida para perro` |
+
+- **泰文、俄文**有完整的身份翻譯（`profiles.th.json`、`profiles.ru.json`）：搜尋附加字和關鍵字都是該語言
+- **其他語言**（`languages.json` 裡 `"ui": false` 的日、韓、越、西、法、德、阿、印）沒有身份翻譯：關鍵字借用英文翻譯，再加上該語言的 `dogWords`（權重 2），搜尋附加字只補該語言的「狗」，**不會把中文補在外文查詢後面**
+- 狀態列會顯示「（偵測到查詢語言：ไทย）」
+
+**④ 比對和字數也支援其他語言**（`KeywordMatcher`、`SearchQuery`）
+
+- 字數 T：泰文沒有空白，用 Java 內建的 `BreakIterator`（字典切詞）切成單字再數；俄文、韓文等以單字計
+- 俄文有格變化：關鍵字寫詞幹，詞尾可多 0～3 個字母（`собак` → собака、собаки、собаками），但 `кот`（貓）不會算到 который（哪一個）
+- 「查詢詞必須出現」也接受詞幹：查 `собака` 時內文只有 `собак` 也算、查 `puppy` 時 `puppies` 也算
+- 泰文用排除詞擋誤判：`หมาย`（意思，例如 ความหมาย、กฎหมาย）不會被算成 `หมา`（狗）
+
+**設定**：`search.detect-query-language=true`（預設）。設成 `false` 就回到舊行為：一律用介面語言搜尋。
+
+**介面語言選單沒有變**：還是繁體中文、English（`/api/languages` 只列 `"ui"` 不是 `false` 的語言）。要讓泰文也有介面，照第 10 節「新增一種語言」加 `static/i18n/th.json` 並把 `"ui": false` 拿掉即可。
+
+### 測試
+
+| 測試檔 | 驗證 |
+|---|---|
+| `SublinkScoreTest` | S 的加權平均、負權重子網頁扣分、查詢詞優先、沒有子網頁時 S = 0 |
+| `LinkTreeBuilderTest` | 相關子連結優先下載、子網頁記錄關鍵字次數和字數 |
+| `QueryLanguageDetectorTest` | 各種文字系統、混合查詢、拉丁語言的特殊字母和「狗」、未知語言退回英文 |
+| `MultilingualQueryTest` | 用真的 json 設定：中英泰俄日韓西越的查詢各送出什麼，外文查詢不會被補中文；泰文、俄文每個身份都有翻譯 |
+| `KeywordMatcherTest` | 俄文詞尾、泰文排除詞、越南文和西班牙文整個單字、各語言字數 |
+| `SearchQueryStemTest` | 詞幹比對（俄文、英文），中文和泰文不做詞幹 |

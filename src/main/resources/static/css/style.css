@@ -99,6 +99,54 @@ button:hover { filter: brightness(1.08); }
 .result .url { color: #15803d; font-size: .82rem; margin: 2px 0 6px; word-break: break-all; }
 .result p { margin: 0; color: var(--text); line-height: 1.5; }
 .result .score { color: var(--muted); font-size: .8rem; margin-top: 6px; }
+.result .stats { color: var(--muted); font-size: .8rem; margin-top: 2px; }
+
+/* ===== Stage 4：相關搜尋、相關關鍵字 ===== */
+.related { margin: 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }
+.related[hidden] { display: none; }
+.related-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.related-label { font-size: .8rem; color: var(--muted); margin-right: 4px; }
+.related-chip {
+  background: var(--card);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+  font-size: .85rem;
+}
+.related-chip:hover { border-color: var(--accent); filter: none; }
+.related-chip.keyword { color: var(--text); }
+
+/* ===== Stage 6：和 LLM 比較 ===== */
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 14px;
+  font-size: .85rem;
+}
+.compare-bar[hidden] { display: none; }
+.compare-label { color: var(--muted); }
+.compare-btn {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+  font-size: .85rem;
+}
+.compare-btn:hover { border-color: var(--accent); filter: none; }
+.compare-btn:disabled { opacity: .4; cursor: default; }
+.compare-note { color: #15803d; }
+.copy-fallback {
+  flex-basis: 100%;
+  min-height: 8em;
+  font: inherit;
+  font-size: .8rem;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.copy-fallback[hidden] { display: none; }
 
 /* ===== 身份切換（分組顯示）===== */
 .profiles {

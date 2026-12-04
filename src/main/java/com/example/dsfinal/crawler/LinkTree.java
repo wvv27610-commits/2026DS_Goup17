@@ -1,5 +1,8 @@
 package com.example.dsfinal.crawler;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 一筆搜尋結果的連結樹，由 LinkTreeBuilder 建立。
  *
@@ -10,6 +13,9 @@ package com.example.dsfinal.crawler;
  *
  * d 是連結所在的層數，越深權重越小；根節點（d = 0）是網頁本身，不算連結。
  * relatedRatio 一定介於 0 到 1，所以 L 一定介於 0 到 L_max，不會因為連結多而暴增。
+ *
+ * 子網頁內容（sublink）：有下載的子網頁（fetchedSubpages）記錄了內文關鍵字次數和字數，
+ * MyScorer 用它們算子網頁分數 S。
  */
 public final class LinkTree {
 
@@ -18,6 +24,7 @@ public final class LinkTree {
     private final int relatedCount;
     private final double weightedRelated;
     private final double weightedTotal;
+    private final List<LinkNode> fetchedSubpages;
 
     public LinkTree(LinkNode root) {
         this.root = root;
@@ -27,6 +34,7 @@ public final class LinkTree {
         this.relatedCount = sums.related;
         this.weightedRelated = sums.weightedRelated;
         this.weightedTotal = sums.weightedTotal;
+        this.fetchedSubpages = List.copyOf(sums.fetched);
     }
 
     /** 遞迴走訪整棵樹（前序），把每個連結的 1/d 加進總和 */
@@ -39,6 +47,9 @@ public final class LinkTree {
                 sums.related++;
                 sums.weightedRelated += weight;
             }
+            if (node.isFetched()) {
+                sums.fetched.add(node);
+            }
         }
         for (LinkNode child : node.getChildren()) {
             collect(child, sums);
@@ -50,6 +61,7 @@ public final class LinkTree {
         int related;
         double weightedRelated;
         double weightedTotal;
+        final List<LinkNode> fetched = new ArrayList<>();
     }
 
     public LinkNode getRoot() {
@@ -71,8 +83,18 @@ public final class LinkTree {
         return weightedTotal == 0 ? 0 : weightedRelated / weightedTotal;
     }
 
+    /** 有下載內文的子網頁（不含根節點），照前序走訪的順序 */
+    public List<LinkNode> fetchedSubpages() {
+        return fetchedSubpages;
+    }
+
+    /** 有下載內文的子網頁數（前端顯示用） */
+    public int getFetchedCount() {
+        return fetchedSubpages.size();
+    }
+
     /** 空的樹：網頁打不開，或沒有同網站的連結 */
     public static LinkTree empty(String url) {
-        return new LinkTree(new LinkNode(url, "", 0, java.util.List.of()));
+        return new LinkTree(new LinkNode(url, "", 0, List.of()));
     }
 }

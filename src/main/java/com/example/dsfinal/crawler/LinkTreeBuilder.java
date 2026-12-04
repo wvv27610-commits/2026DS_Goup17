@@ -32,7 +32,8 @@ import com.example.dsfinal.scoring.KeywordMatcher;
  * 為了避免下載量成倍增加（提案 Challenges 第 3 點）：
  *   - 最多展開 max-depth 層（預設 2）
  *   - 每頁最多記錄 max-links-per-page 個連結
- *   - 每個節點最多下載 expand-per-page 個子網頁去找下一層；最底層只看連結文字，不下載
+ *   - 每個節點最多下載 expand-per-page 個子網頁（相關連結優先），子網頁的內文關鍵字會算進 MyScorer 的
+ *     子網頁分數 S；最底層只看連結文字，不下載
  *   - 只收同網站（同網域）的網頁連結，圖片、PDF 等檔案跳過
  *
  * 樹的結構（有哪些連結）跟身份無關，但「哪些連結相關」要看身份關鍵字，
@@ -115,11 +116,10 @@ public class LinkTreeBuilder {
                 if (page.text().isEmpty() && page.links().isEmpty()) {
                     continue;   // 打不開的子網頁：留在樹上，但沒有內文、也不再往下展開
                 }
-                node.markFetched(countKeywords(page.text(), dictionary));
+                node.markFetched(countKeywords(page.text(), dictionary), KeywordMatcher.textLength(page.text()));
                 if (node.getDepth() >= maxDepth) {
                     continue;
                 }
-                int expanded = 0;
                 for (Link link : page.links()) {
                     if (node.getChildren().size() >= maxLinksPerPage) {
                         break;
@@ -131,16 +131,33 @@ public class LinkTreeBuilder {
                     LinkNode child = new LinkNode(childUrl, link.text(), node.getDepth() + 1,
                             matchedKeywords(link, childUrl, dictionary));
                     node.addChild(child);
-
-                    // 還沒到最底層、這頁還有展開名額 → 放進 Queue，下一輪下載它找下一層
-                    if (child.getDepth() < maxDepth && expanded < expandPerPage) {
-                        queue.add(child);
-                        expanded++;
-                    }
+                }
+                // 還沒到最底層 → 挑 expand-per-page 個子網頁放進 Queue，下一輪下載（內文計分、找下一層）
+                if (node.getDepth() + 1 < maxDepth) {
+                    queue.addAll(pickToExpand(node.getChildren()));
                 }
             }
         }
         return new LinkTree(root);
+    }
+
+    /**
+     * 要下載哪些子網頁：連結文字或網址含身份關鍵字的「相關連結」優先，再來照網頁上的順序，最多 expand-per-page 個。
+     * 這樣下載名額會用在「柴犬飼養」這種子網頁上，而不是「關於我們」「隱私權政策」。
+     */
+    List<LinkNode> pickToExpand(List<LinkNode> children) {
+        List<LinkNode> picked = new ArrayList<>();
+        for (boolean wantRelated : new boolean[] {true, false}) {
+            for (LinkNode child : children) {
+                if (picked.size() >= expandPerPage) {
+                    return picked;
+                }
+                if (child.isRelated() == wantRelated) {
+                    picked.add(child);
+                }
+            }
+        }
+        return picked;
     }
 
     // ===== 關鍵字 =====

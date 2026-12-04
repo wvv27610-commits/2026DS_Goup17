@@ -167,4 +167,35 @@ class LinkTreeBuilderTest {
                 "", "", "", "zh-TW", true);
         assertTrue(b.cached(ROOT, other) == null);
     }
+
+    // ===== 子網頁（sublink）=====
+
+    @Test
+    void relatedSubpagesAreDownloadedFirst() {
+        FakeSite site = new FakeSite();
+        String home = "https://shop.example.com/";
+        site.pages.put(home, new PageContent("寵物店", "歡迎", List.of(
+                new Link("關於我們", "https://shop.example.com/about"),
+                new Link("隱私權政策", "https://shop.example.com/privacy"),
+                new Link("聯絡我們", "https://shop.example.com/contact"),
+                new Link("柴犬飼料", "https://shop.example.com/shiba-food"))));
+        builder(site, 2).build(home, profile);
+
+        // 名額 3 個：相關的「柴犬飼料」排在最後也會先下載，「聯絡我們」沒有名額
+        assertTrue(site.fetched.contains("https://shop.example.com/shiba-food"));
+        assertTrue(site.fetched.contains("https://shop.example.com/about"));
+        assertTrue(site.fetched.contains("https://shop.example.com/privacy"));
+        assertFalse(site.fetched.contains("https://shop.example.com/contact"));
+    }
+
+    @Test
+    void downloadedSubpagesKeepKeywordCountsAndLength() {
+        LinkTree tree = builder(new FakeSite(), 2).build(ROOT, profile);
+        // 第 1 層下載了 shiba、food（打不開）、about → 有內文的是 shiba 和 about
+        assertEquals(List.of("https://dog.example.com/shiba", "https://www.dog.example.com/about"),
+                tree.fetchedSubpages().stream().map(LinkNode::getUrl).toList());
+        assertEquals(2, tree.getFetchedCount());
+        LinkNode shiba = tree.fetchedSubpages().get(0);
+        assertEquals(4, shiba.getTextLength());            // 「柴犬 柴犬」：中文以字計 = 4
+    }
 }
