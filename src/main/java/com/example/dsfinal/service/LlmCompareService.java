@@ -2,6 +2,7 @@ package com.example.dsfinal.service;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -15,6 +16,7 @@ import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.llm.LlmAnswer;
 import com.example.dsfinal.llm.LlmAnswerParser;
 import com.example.dsfinal.llm.LlmClient;
 import com.example.dsfinal.llm.LlmItem;
@@ -39,24 +41,26 @@ import com.example.dsfinal.util.TtlCache;
  *   4. 算兩邊的重疊：網址相同幾個、網站（網域）相同幾個
  *
  * LLM 的回答也快取（和搜尋同樣的 search.cache-minutes），重按不會再呼叫 API。
+ * 支援多個 LLM（Gemini、OpenAI 相容 API…）：有設定 key 的才會出現在 /api/llm-status，用 id 選擇。
  */
 @Service
 public class LlmCompareService {
 
     static final int TOP = 10;
 
-    private final LlmClient llm;
+    private final List<LlmClient> llms;
     private final SearchService searchService;
     private final ProfileRegistry profiles;
     private final LanguageRegistry languages;
     private final HtmlKeywordExtractor pages;
-    private final TtlCache<String, String> answers;
+    private final TtlCache<String, LlmAnswer> answers;
 
-    public LlmCompareService(LlmClient llm, SearchService searchService, ProfileRegistry profiles,
+    public LlmCompareService(List<LlmClient> llms, SearchService searchService, ProfileRegistry profiles,
                              LanguageRegistry languages, HtmlKeywordExtractor pages,
                              @Value("${search.cache-size:200}") int cacheSize,
                              @Value("${search.cache-minutes:30}") int cacheMinutes) {
-        this.llm = llm;
+        // 固定順序：Gemini 先（id 照字母排）
+        this.llms = llms.stream().sorted(Comparator.comparing(LlmClient::id)).toList();
         this.searchService = searchService;
         this.profiles = profiles;
         this.languages = languages;
@@ -64,15 +68,37 @@ public class LlmCompareService {
         this.answers = new TtlCache<>(cacheSize, cacheMinutes, TimeUnit.MINUTES);
     }
 
+    /** 前端顯示的按鈕：一個有設定 key 的 LLM 一個 */
+    public record LlmInfo(String id, String name, String shortName) {
+    }
+
+    /** 有設定 key、可以用的 LLM */
+    public List<LlmInfo> available() {
+        return llms.stream().filter(LlmClient::isEnabled)
+                .map(l -> new LlmInfo(l.id(), l.name(), l.shortName())).toList();
+    }
+
     public boolean isEnabled() {
-        return llm.isEnabled();
+        return !available().isEmpty();
     }
 
-    public String llmName() {
-        return llm.name();
+    /** 用 id 找 LLM；沒給 id 就用第一個可以用的；找不到或沒設定 key 就丟例外 */
+    LlmClient pick(String llmId) {
+        for (LlmClient l : llms) {
+            if (l.isEnabled() && (llmId == null || llmId.isBlank() || l.id().equalsIgnoreCase(llmId.trim()))) {
+                return l;
+            }
+        }
+        throw new IllegalArgumentException("沒有可以用的 LLM：" + (llmId == null ? "" : llmId) + "（請在 .env 設定 API key）");
     }
 
+    /** 用第一個可以用的 LLM 比較 */
     public LlmCompareResponse compare(String query, String profileId, String scorerId, String languageCode) {
+        return compare(null, query, profileId, scorerId, languageCode);
+    }
+
+    public LlmCompareResponse compare(String llmId, String query, String profileId, String scorerId, String languageCode) {
+        LlmClient llm = pick(llmId);
         // 1. 本站前 10 名
         SearchResponse ours = searchService.search(query, profileId, scorerId, languageCode);
         List<SearchResult> ourTop = ours.results().subList(0, Math.min(TOP, ours.results().size()));
@@ -81,12 +107,12 @@ public class LlmCompareService {
         Language uiLanguage = languages.get(languageCode);
         String prompt = LlmPromptBuilder.build(query, profiles.get(profileId, uiLanguage.code()), uiLanguage.code());
         String cacheKey = llm.name() + "\n" + prompt;
-        String answer = answers.get(cacheKey);
+        LlmAnswer answer = answers.get(cacheKey);
         if (answer == null) {
-            answer = llm.ask(prompt);
+            answer = llm.ask(prompt);   // 主要模型太忙時會自動改用備用模型
             answers.put(cacheKey, answer);
         }
-        List<LlmItem> items = LlmAnswerParser.parse(answer, TOP);
+        List<LlmItem> items = LlmAnswerParser.parse(answer.text(), TOP);
 
         // 3. 下載 LLM 給的網址（同時下載；計分用的身份和本站搜尋一樣，跟著查詢語言）
         Profile profile = profiles.get(profileId, searchService.queryLanguage(query, uiLanguage).code());
@@ -154,7 +180,8 @@ public class LlmCompareService {
         Metrics metrics = new Metrics(items.size(), reachable, containsQuery, sameUrls.size(), sameSites.size(),
                 reachable == 0 ? 0 : round(densitySum / reachable),
                 ourDensityCount == 0 ? 0 : round(ourDensitySum / ourDensityCount));
-        return new LlmCompareResponse(query, llm.name(), prompt, answer, llmPages, ourPages, metrics);
+        // llm 欄位寫實際回答的模型（可能是備用模型），報告才不會寫錯
+        return new LlmCompareResponse(query, answer.label(), prompt, answer.text(), llmPages, ourPages, metrics);
     }
 
     /** 網站 = 網域，去掉 www.（例如 https://www.dog.com/a → dog.com）；網址壞掉回傳空字串 */

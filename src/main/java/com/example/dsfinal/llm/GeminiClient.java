@@ -2,47 +2,55 @@ package com.example.dsfinal.llm;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-import com.example.dsfinal.util.Parallel;
-
 /**
  * 呼叫 Google Gemini API（generateContent）。
  *
  * 免費方案：到 https://aistudio.google.com 用 Google 帳號建立 API key，不用綁卡，放進 .env 的 GEMINI_API_KEY。
  * key 放在 header（x-goog-api-key），不放在網址，錯誤訊息裡不會出現 key。
- * 模型在 application.properties 的 gemini.model（預設 gemini-3.8-flash，免費方案可用）。
+ * 太忙時自動重試、改用 gemini.fallback-models 的備用模型（見 RetryingLlmClient）。
  */
 @Component
-public class GeminiClient implements LlmClient {
+public class GeminiClient extends RetryingLlmClient {
 
     private static final String URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+    /** 備用模型：速度快的 Flash-Lite（主要模型太忙或想太久時用） */
+    private static final String DEFAULT_FALLBACKS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite";
+    private static final LlmErrors ERRORS = new LlmErrors("Gemini", "GEMINI_API_KEY", "application.properties 的 gemini.model");
 
     private final RestClient http = RestClient.create();
     private final String apiKey;
-    private final String model;
-    private final int timeoutSeconds;
 
+    /** 測試用：預設的備用模型、重試前等 2 秒 */
+    public GeminiClient(String apiKey, String model, int timeoutSeconds) {
+        this(apiKey, model, DEFAULT_FALLBACKS, timeoutSeconds, 2000);
+    }
+
+    @Autowired
     public GeminiClient(@Value("${gemini.key:}") String apiKey,
                         @Value("${gemini.model:gemini-3.8-flash}") String model,
-                        @Value("${gemini.timeout-seconds:90}") int timeoutSeconds) {
+                        @Value("${gemini.fallback-models:" + DEFAULT_FALLBACKS + "}") String fallbackModels,
+                        @Value("${gemini.timeout-seconds:45}") int timeoutSeconds,
+                        @Value("${gemini.retry-delay-ms:2000}") long retryDelayMs) {
+        super(model, fallbackModels, timeoutSeconds, retryDelayMs);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        this.model = model.trim();
-        this.timeoutSeconds = timeoutSeconds;
     }
 
     @Override
-    public String name() {
-        return "Gemini (" + model + ")";
+    public String id() {
+        return "gemini";
+    }
+
+    @Override
+    public String shortName() {
+        return "Gemini";
     }
 
     @Override
@@ -51,26 +59,35 @@ public class GeminiClient implements LlmClient {
     }
 
     @Override
-    public String ask(String prompt) {
+    protected LlmErrors errors() {
+        return ERRORS;
+    }
+
+    @Override
+    protected String label(String modelName) {
+        return "Gemini (" + modelName + ")";
+    }
+
+    @Override
+    protected String request(String modelName, String prompt) {
         Map<String, Object> body = Map.of("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
-        try {
-            // LLM 有時候會想很久：超過 gemini.timeout-seconds 秒就放棄
-            Map<String, Object> response = CompletableFuture.supplyAsync(() -> http.post()
-                            .uri(URL, model)
-                            .header("x-goog-api-key", apiKey)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .body(body)
-                            .retrieve()
-                            .body(new ParameterizedTypeReference<Map<String, Object>>() {}), Parallel.EXECUTOR)
-                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                    .join();
-            return parseText(response);
-        } catch (CompletionException e) {
-            if (e.getCause() instanceof TimeoutException) {
-                throw new IllegalStateException("Gemini 超過 " + timeoutSeconds + " 秒沒有回答");
-            }
-            throw e.getCause() instanceof RuntimeException runtime ? runtime : e;
-        }
+        return parseText(call(modelName, body));
+    }
+
+    /** 實際送出一次請求（測試時覆寫，模擬 503 等狀況） */
+    protected Map<String, Object> call(String modelName, Map<String, Object> body) {
+        return withTimeout(() -> http.post()
+                .uri(URL, modelName)
+                .header("x-goog-api-key", apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() {}));
+    }
+
+    /** 測試用：Gemini 的錯誤分類 */
+    static LlmErrors.Failure classify(RuntimeException e) {
+        return ERRORS.classify(e);
     }
 
     /**

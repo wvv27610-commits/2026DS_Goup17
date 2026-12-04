@@ -32,7 +32,7 @@ const copyPromptBtn = document.getElementById('copy-prompt');
 const copyResultsBtn = document.getElementById('copy-results');
 const compareNoteEl = document.getElementById('compare-note');
 const copyFallbackEl = document.getElementById('copy-fallback');
-const compareLlmBtn = document.getElementById('compare-llm');
+const llmButtonsEl = document.getElementById('llm-buttons');
 const llmCompareEl = document.getElementById('llm-compare');
 
 // ===== 狀態 =====
@@ -62,8 +62,8 @@ let lightboxIndex = -1;
 // 上一次網頁搜尋的查詢和結果（Stage 6 複製用）
 let lastQuery = '';
 let lastResults = [];
-// Stage 6 自動比較：後端有設定 GEMINI_API_KEY 才顯示按鈕
-let llmStatus = { enabled: false, name: '' };
+// Stage 6 自動比較：後端有設定 key 的 LLM 才顯示按鈕（Gemini、OpenAI 相容 API…）
+let llmStatus = { enabled: false, llms: [] };
 let llmCompareSeq = 0;
 
 // ===== 小工具 =====
@@ -468,29 +468,43 @@ async function loadLlmStatus() {
     const res = await fetch('/api/llm-status');
     if (res.ok) llmStatus = await res.json();
   } catch {
-    llmStatus = { enabled: false, name: '' };
+    llmStatus = { enabled: false, llms: [] };
   }
   renderLlmButton();
 }
 
+/** 一個有設定 key 的 LLM 一個按鈕 */
 function renderLlmButton() {
-  compareLlmBtn.hidden = !llmStatus.enabled;
-  compareLlmBtn.textContent = t('compareWithLlm', { name: llmShortName() });
+  const llms = llmStatus.llms || [];
+  llmButtonsEl.innerHTML = llms.map(l => `
+    <button type="button" class="compare-btn primary" data-llm-id="${escapeHtml(l.id)}">
+      ${escapeHtml(t('compareWithLlm', { name: l.shortName }))}
+    </button>`).join('');
 }
 
 /** "Gemini (gemini-3.8-flash)" → "Gemini" */
-function llmShortName() {
-  return (llmStatus.name || 'LLM').replace(/\s*\(.*\)$/, '');
+function llmShortName(label) {
+  return (label || 'LLM').replace(/\s*\(.*\)$/, '');
 }
 
-async function onCompareLlm() {
+function setLlmButtonsDisabled(disabled) {
+  llmButtonsEl.querySelectorAll('button').forEach(b => { b.disabled = disabled; });
+}
+
+function onLlmButtonClick(event) {
+  const button = event.target.closest('[data-llm-id]');
+  if (button) onCompareLlm(button.dataset.llmId);
+}
+
+async function onCompareLlm(llmId) {
   if (!lastQuery) return;
+  const llm = (llmStatus.llms || []).find(l => l.id === llmId) || { name: llmId };
   const seq = ++llmCompareSeq;
   llmCompareEl.hidden = false;
-  llmCompareEl.innerHTML = `<div class="llm-loading">${escapeHtml(t('llmComparing', { name: llmStatus.name }))}</div>`;
-  compareLlmBtn.disabled = true;
+  llmCompareEl.innerHTML = `<div class="llm-loading">${escapeHtml(t('llmComparing', { name: llm.name }))}</div>`;
+  setLlmButtonsDisabled(true);
 
-  let url = '/api/llm-compare?q=' + encodeURIComponent(lastQuery);
+  let url = '/api/llm-compare?llm=' + encodeURIComponent(llmId) + '&q=' + encodeURIComponent(lastQuery);
   if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
   if (currentScorerId) url += '&scorer=' + encodeURIComponent(currentScorerId);
   if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
@@ -505,7 +519,7 @@ async function onCompareLlm() {
     if (seq !== llmCompareSeq) return;
     llmCompareEl.innerHTML = `<div class="llm-error">${escapeHtml(t('llmCompareFailed', { message: err.message }))}</div>`;
   } finally {
-    compareLlmBtn.disabled = false;
+    setLlmButtonsDisabled(false);
   }
 }
 
@@ -513,7 +527,7 @@ let lastLlmCompare = null;
 
 function renderLlmCompare(data) {
   const m = data.metrics;
-  const name = llmShortName();
+  const name = llmShortName(data.llm);
   const summary = t('llmSummary', {
     name,
     sameUrls: m.sameUrls,
@@ -868,7 +882,7 @@ lightboxEl.addEventListener('click', onLightboxClick);
 relatedEl.addEventListener('click', onRelatedClick);
 copyPromptBtn.addEventListener('click', onCopyPrompt);
 copyResultsBtn.addEventListener('click', onCopyResults);
-compareLlmBtn.addEventListener('click', onCompareLlm);
+llmButtonsEl.addEventListener('click', onLlmButtonClick);
 llmCompareEl.addEventListener('click', onLlmCompareClick);
 document.addEventListener('keydown', onKeydown);
 

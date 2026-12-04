@@ -149,6 +149,7 @@ button:hover { filter: brightness(1.08); }
 .copy-fallback[hidden] { display: none; }
 .compare-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .compare-btn[hidden] { display: none; }
+.llm-buttons { display: contents; }
 
 /* ===== Stage 6：和 Gemini 自動比較 ===== */
 .llm-compare {

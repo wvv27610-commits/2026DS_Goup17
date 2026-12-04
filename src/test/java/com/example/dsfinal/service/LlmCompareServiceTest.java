@@ -15,6 +15,7 @@ import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.crawler.LinkTreeBuilder;
 import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.llm.LlmAnswer;
 import com.example.dsfinal.llm.LlmClient;
 import com.example.dsfinal.model.LlmCompareResponse;
 import com.example.dsfinal.model.LlmCompareResponse.LlmPage;
@@ -70,8 +71,18 @@ class LlmCompareServiceTest {
         String lastPrompt;
 
         @Override
+        public String id() {
+            return "fake";
+        }
+
+        @Override
         public String name() {
             return "FakeLLM";
+        }
+
+        @Override
+        public String shortName() {
+            return "Fake";
         }
 
         @Override
@@ -80,15 +91,15 @@ class LlmCompareServiceTest {
         }
 
         @Override
-        public String ask(String prompt) {
+        public LlmAnswer ask(String prompt) {
             calls.incrementAndGet();
             lastPrompt = prompt;
-            return """
+            return new LlmAnswer("""
                     1. A 站 | https://www.a.com/ | 同一個網址
                     2. B 站其他頁 | https://b.com/other | 同網站
                     3. 不存在 | https://fake.com/ | 編的（不確定）
                     4. 貓網站 | https://cat.com/ | 不相關
-                    柴犬是日本犬種。""";
+                    柴犬是日本犬種。""", "FakeLLM (backup-model)");
         }
     }
 
@@ -103,14 +114,14 @@ class LlmCompareServiceTest {
         MyScorer my = new MyScorer(web, trees, 200, 3, 2, -3, 0.5);
         SearchService search = new SearchService(List.of(new FakeProvider()), Map.of("my", my), profiles, languages,
                 web, trees, "my", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
-        service = new LlmCompareService(llm, search, profiles, languages, web, 200, 30);
+        service = new LlmCompareService(List.of(llm, new OffLlm()), search, profiles, languages, web, 200, 30);
     }
 
     @Test
     void comparesBothTopLists() {
         LlmCompareResponse r = service.compare("柴犬", "pet-owner", "my", "zh-TW");
 
-        assertEquals("FakeLLM", r.llm());
+        assertEquals("FakeLLM (backup-model)", r.llm());   // 寫實際回答的模型
         assertTrue(llm.lastPrompt.contains("查詢：柴犬"));      // 和「複製 LLM 提示詞」同一段
         assertEquals(4, r.llmPages().size());
         assertEquals(3, r.ourPages().size());
@@ -150,5 +161,42 @@ class LlmCompareServiceTest {
     void siteIgnoresWwwAndPath() {
         assertEquals("a.com", LlmCompareService.site("https://www.A.com/x?y=1"));
         assertEquals("", LlmCompareService.site("not a url"));
+    }
+
+    /** 沒設定 key 的 LLM：不會出現在按鈕，也不能選 */
+    private static class OffLlm implements LlmClient {
+        @Override
+        public String id() {
+            return "aaa-off";
+        }
+
+        @Override
+        public String name() {
+            return "Off";
+        }
+
+        @Override
+        public String shortName() {
+            return "Off";
+        }
+
+        @Override
+        public boolean isEnabled() {
+            return false;
+        }
+
+        @Override
+        public LlmAnswer ask(String prompt) {
+            throw new AssertionError("不該被呼叫");
+        }
+    }
+
+    @Test
+    void onlyLlmsWithKeysAreListedAndChosen() {
+        assertEquals(List.of(new LlmCompareService.LlmInfo("fake", "FakeLLM", "Fake")), service.available());
+        assertEquals("fake", service.pick(null).id());          // 沒指定：第一個有 key 的（跳過 aaa-off）
+        assertEquals("fake", service.pick("FAKE").id());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.pick("aaa-off"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.pick("nope"));
     }
 }

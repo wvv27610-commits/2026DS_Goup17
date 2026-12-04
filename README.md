@@ -787,13 +787,36 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 
 ## 19. 和 Gemini 自動比較（Stage 6）
 
-搜尋完按「**和 Gemini 自動比較**」：程式把同一段提示詞（和「複製 LLM 提示詞」一樣，見第 16 節）送給 Gemini，拆出它列的網頁，**實際下載每個網址**，再和本站前 10 名並排比較。
+搜尋完按「**和 Gemini 自動比較**」（有設定其他 LLM 的話也會有它的按鈕）：程式把同一段提示詞（和「複製 LLM 提示詞」一樣，見第 16 節）送給 Gemini，拆出它列的網頁，**實際下載每個網址**，再和本站前 10 名並排比較。
 
 ### 設定（只要做一次）
 
 1. 到 https://aistudio.google.com 用 Google 帳號登入 → **Get API key** → **Create API key**（免費方案，不用綁卡）
 2. 在 `.env` 加一行：`GEMINI_API_KEY=你的key`（**不要 commit、不要貼到聊天室**）
 3. 重新啟動程式。沒有設定 key 的話，按鈕不會出現
+
+### 再加一個 LLM：OpenAI 相容 API（選用）
+
+很多服務都用和 OpenAI 一樣的 API 格式，所以同一份程式（`llm/OpenAiCompatibleClient.java`）換設定就能接。在 `.env` 加四行，重新啟動就會多一個「和 ○○ 自動比較」按鈕：
+
+```properties
+OPENAI_COMPAT_API_KEY=你的key
+OPENAI_COMPAT_BASE_URL=https://api.groq.com/openai/v1
+OPENAI_COMPAT_MODEL=openai/gpt-oss-120b
+OPENAI_COMPAT_NAME=Groq
+```
+
+| 服務 | `OPENAI_COMPAT_BASE_URL` | key 在哪裡申請 | 費用 |
+|---|---|---|---|
+| Groq（預設） | `https://api.groq.com/openai/v1` | https://console.groq.com/keys | 有免費方案，不用綁卡 |
+| GitHub Models | `https://models.github.ai/inference` | GitHub 的 personal access token（需要 models 權限） | 有 GitHub 帳號就有免費額度 |
+| OpenRouter | `https://openrouter.ai/api/v1` | https://openrouter.ai/keys | 模型名稱有 `:free` 的不用錢 |
+| OpenAI | `https://api.openai.com/v1` | https://platform.openai.com | 要先儲值 |
+
+- `OPENAI_COMPAT_MODEL` 照該服務的模型列表填（每家的名稱不一樣，例如 Groq 的 `openai/gpt-oss-120b`）
+- `OPENAI_COMPAT_NAME` 是按鈕和報告上顯示的名稱
+- 每個人可以接不同的服務；沒設定 key 就不顯示按鈕，不影響其他功能
+- 和 Gemini 一樣：太忙時自動重試、錯誤訊息改成中文、key 放在 header 不在網址
 
 ### 比較的數字
 
@@ -816,23 +839,29 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 - **API 版和網頁版不一樣**：API 版的 Gemini 憑模型記憶回答（不上網搜尋）；gemini.google.com 網頁版可能會上網搜尋。報告裡要寫清楚用的是哪一種
 - **換模型**：`application.properties` 的 `gemini.model`（預設 `gemini-3.8-flash`）。Pro 模型透過 API 要開啟付費，免費方案用 Flash 系列即可；有 Google AI Pro 的組員可以在 Gemini 網頁版手動用 Pro 比較，當作報告的另一欄
 - **快取**：同一個查詢 30 分鐘內再按，直接用上次的回答（`search.cache-minutes`），不會再呼叫 API
-- **免費額度**：太快連續按可能會被擋（HTTP 429），等一分鐘再試
+- **模型太忙會自動處理**：Gemini 回 503（太多人用）或 429（太頻繁）時，等 2 秒再試一次；還是不行就依序改用 `gemini.fallback-models` 的備用模型（預設速度快的 `gemini-3.5-flash-lite`、`gemini-3.1-flash-lite`）。模型想太久（超過 `gemini.timeout-seconds`，預設 45 秒）也會直接改用下一個備用模型。畫面上的欄位標題和複製到試算表的那一列，都會寫**實際回答的模型**
+- **錯誤訊息**：429＝免費額度短時間用太多次，等一分鐘；503＝Google 那邊太忙，稍後再試；401／403＝key 不對，檢查 `.env`；404＝模型名稱打錯，檢查 `gemini.model`
 - key 放在 HTTP header（`x-goog-api-key`），不在網址裡，錯誤訊息不會帶出 key
 
 ### 程式
 
 | 檔案 | 做什麼 |
 |---|---|
-| `llm/LlmClient.java` | LLM 介面：要加 ChatGPT、Claude 就實作這個介面 |
-| `llm/GeminiClient.java` | 呼叫 Gemini generateContent API，取出回答文字（跳過「思考」部分） |
+| `llm/LlmClient.java` | LLM 介面：id、名稱、有沒有 key、ask() |
+| `llm/RetryingLlmClient.java` | 各家共用的流程（template method）：太忙時重試、改用備用模型、逾時；子類別只寫「怎麼送一次請求」 |
+| `llm/LlmErrors.java` | 把 HTTP 錯誤分類（429／5xx 重試、401／403 不重試…）並換成中文說明 |
+| `llm/GeminiClient.java` | Gemini generateContent API，取出回答文字（跳過「思考」部分） |
+| `llm/OpenAiCompatibleClient.java` | OpenAI 相容的 chat/completions API（Groq、GitHub Models、OpenRouter、OpenAI…） |
+| `llm/LlmAnswer.java` | 回答文字 + 實際回答的模型 |
 | `llm/LlmAnswerParser.java` | 把回答拆成一筆一筆網頁：容忍 `1.`、`1)`、Markdown 連結、粗體等各種寫法，同網址只算一次 |
-| `service/LlmCompareService.java` | 流程：本站搜尋 → 問 LLM → 同時下載 LLM 給的網址 → 算比較數字 |
-| `GET /api/llm-status`、`GET /api/llm-compare` | 前端用的 API |
+| `service/LlmCompareService.java` | 流程：本站搜尋 → 問 LLM → 同時下載 LLM 給的網址 → 算比較數字；有設定 key 的 LLM 都能選 |
+| `GET /api/llm-status`、`GET /api/llm-compare?llm=gemini` | 前端用的 API（`llm` 是 `gemini` 或 `openai-compatible`） |
 
 ### 測試
 
 | 測試檔 | 驗證 |
 |---|---|
 | `LlmAnswerParserTest` | 要求的格式、Markdown 連結和粗體、各種編號、重複網址、沒有網址 |
-| `GeminiClientTest` | 回傳 JSON 取出文字、跳過思考、被擋或空回答時報錯 |
-| `LlmCompareServiceTest` | 同網址／同網站／打不開／不相關網頁的判斷、比較數字、LLM 回答有快取 |
+| `GeminiClientTest` | 回傳 JSON 取出文字、跳過思考、被擋或空回答時報錯；503 重試一次、還是忙就換備用模型、全部失敗時中文訊息、key 錯誤不重試、模型不存在直接換下一個 |
+| `OpenAiCompatibleClientTest` | chat/completions 回傳格式（字串、分段）、拒絕回答、送出的 model 和 messages、429 重試、key 錯誤指向正確的設定 |
+| `LlmCompareServiceTest` | 同網址／同網站／打不開／不相關網頁的判斷、比較數字、LLM 回答有快取、只列出有 key 的 LLM |
