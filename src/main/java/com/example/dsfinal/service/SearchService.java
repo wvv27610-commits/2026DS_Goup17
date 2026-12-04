@@ -7,8 +7,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -29,6 +31,9 @@ import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.provider.ProviderResponse;
 import com.example.dsfinal.provider.SearchProvider;
 import com.example.dsfinal.scoring.KeywordMatcher;
+import com.example.dsfinal.util.Parallel;
+import com.example.dsfinal.util.Secrets;
+import com.example.dsfinal.util.TtlCache;
 import com.example.dsfinal.scoring.ResultScorer;
 import com.example.dsfinal.scoring.ScoringContext;
 import com.example.dsfinal.scoring.SearchQuery;
@@ -61,6 +66,8 @@ public class SearchService {
     private final int relatedMinPages;
     private final int relatedLimit;
     private final boolean detectQueryLanguage;
+    /** 搜尋來源的回傳：key = 來源 + 語言 + 實際查詢（同一個查詢 search.cache-minutes 分鐘內不重新呼叫 API） */
+    private final TtlCache<String, ProviderResponse> providerCache;
 
     public SearchService(List<SearchProvider> providers,
                          Map<String, ResultScorer> scorers,
@@ -76,7 +83,9 @@ public class SearchService {
                          @Value("${search.related.pages:5}") int relatedPages,
                          @Value("${search.related.min-pages:2}") int relatedMinPages,
                          @Value("${search.related.limit:8}") int relatedLimit,
-                         @Value("${search.detect-query-language:true}") boolean detectQueryLanguage) {
+                         @Value("${search.detect-query-language:true}") boolean detectQueryLanguage,
+                         @Value("${search.cache-size:200}") int cacheSize,
+                         @Value("${search.cache-minutes:30}") int cacheMinutes) {
         this.providers = providers;
         this.profiles = profiles;
         this.languages = languages;
@@ -89,6 +98,7 @@ public class SearchService {
         this.relatedMinPages = relatedMinPages;
         this.relatedLimit = relatedLimit;
         this.detectQueryLanguage = detectQueryLanguage;
+        this.providerCache = new TtlCache<>(cacheSize, cacheMinutes, TimeUnit.MINUTES);
         this.autoDogWords = new HashSet<>();
         for (String word : autoDogWords.split(",")) {
             if (!word.isBlank()) {
@@ -222,7 +232,7 @@ public class SearchService {
 
         List<CompletableFuture<ProviderResponse>> tasks = new ArrayList<>();
         for (SearchProvider provider : enabled) {
-            tasks.add(CompletableFuture.supplyAsync(() -> searchOne(provider, searchedQuery, language)));
+            tasks.add(CompletableFuture.supplyAsync(() -> searchOne(provider, searchedQuery, language), Parallel.EXECUTOR));
         }
 
         Map<String, SearchResult> byUrl = new LinkedHashMap<>();
@@ -244,17 +254,26 @@ public class SearchService {
         return new ArrayList<>(byUrl.values());
     }
 
-    private static ProviderResponse searchOne(SearchProvider provider, String query, Language language) {
+    /** 呼叫一個搜尋來源；快取裡有（search.cache-minutes 分鐘內搜過）就直接用，失敗的不放進快取 */
+    private ProviderResponse searchOne(SearchProvider provider, String query, Language language) {
+        String key = provider.name() + "\n" + language.code() + "\n" + query;
+        ProviderResponse cached = providerCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
         try {
-            return provider.searchWithRelated(query, language);
+            ProviderResponse response = provider.searchWithRelated(query, language);
+            providerCache.put(key, response);
+            return response;
         } catch (Exception e) {
             throw new RuntimeException(provider.name() + "：" + e.getMessage(), e);
         }
     }
 
+    /** 顯示在網頁上的錯誤訊息：遮掉網址裡的 API key */
     private static String errorMessage(Exception e, SearchProvider provider) {
         Throwable cause = e.getCause() != null ? e.getCause() : e;
-        return cause.getMessage() != null ? cause.getMessage() : provider.name() + " 搜尋失敗";
+        return cause.getMessage() != null ? Secrets.mask(cause.getMessage()) : provider.name() + " 搜尋失敗";
     }
 
     /** 兩個來源有同一個網址：保留先拿到的標題，摘要取比較長的，來源合併，名次取比較好的 */
@@ -279,18 +298,17 @@ public class SearchService {
     // ===== 4 + 5. 計分與排序 =====
 
     private List<SearchResult> scoreAndFilter(List<SearchResult> results, ScoringContext ctx, ResultScorer scorer) {
-        // 計分要用到網頁內容：先「同時」把所有網頁下載好
-        results.parallelStream().forEach(r -> pageFetcher.fetch(r.url()));
+        // 計分要用到網頁內容：先「同時」把所有網頁下載好（virtual threads，見 util/Parallel）
+        Parallel.forEach(results, r -> pageFetcher.fetch(r.url()));
 
         // 每筆結果也「同時」計分（建連結樹要下載子網頁，一筆一筆等會很慢）。
-        // 例如 Exact 詞組沒出現 → accept 回傳 false → 排除。
+        // 例如 Exact 詞組沒出現 → accept 回傳 false → 排除（這裡先變成 null，最後拿掉）。
         // 計分算法有建連結樹的話，把樹附在結果上給前端顯示。
-        return results.parallelStream()
-                .filter(r -> scorer.accept(ctx, r))
-                .map(r -> r.withScore(scorer.score(ctx, r))
-                           .withLinkTree(linkTrees.cached(r.url(), ctx.profile()))
-                           .withStats(stats(r, ctx.profile())))
-                .collect(Collectors.toCollection(ArrayList::new));
+        List<SearchResult> scored = Parallel.map(results, r -> !scorer.accept(ctx, r) ? null
+                : r.withScore(scorer.score(ctx, r))
+                   .withLinkTree(linkTrees.cached(r.url(), ctx.profile()))
+                   .withStats(stats(r, ctx.profile())));
+        return scored.stream().filter(Objects::nonNull).collect(Collectors.toCollection(ArrayList::new));
     }
 
     /** 每筆結果的字數和關鍵字次數（網頁已經在快取裡，不會再下載） */

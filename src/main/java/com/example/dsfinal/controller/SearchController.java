@@ -17,6 +17,7 @@ import com.example.dsfinal.profile.ProfileGroup;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.service.ImageSearchService;
 import com.example.dsfinal.service.LlmPromptBuilder;
+import com.example.dsfinal.util.Secrets;
 import com.example.dsfinal.service.SearchService;
 
 /**
@@ -39,6 +40,9 @@ import com.example.dsfinal.service.SearchService;
  */
 @RestController
 public class SearchController {
+
+    /** 查詢最多幾個字（太長的查詢搜尋服務也會拒絕，先擋下來） */
+    static final int MAX_QUERY_LENGTH = 200;
 
     private final SearchService searchService;
     private final ImageSearchService imageSearchService;
@@ -82,10 +86,14 @@ public class SearchController {
                                     @RequestParam(name = "profile", required = false) String profileId,
                                     @RequestParam(name = "scorer", required = false) String scorerId,
                                     @RequestParam(name = "lang", required = false) String languageCode) {
+        if (query.length() > MAX_QUERY_LENGTH) {
+            return ResponseEntity.badRequest().body(Map.of("error", "查詢太長（最多 " + MAX_QUERY_LENGTH + " 個字）"));
+        }
         try {
             return ResponseEntity.ok(searchService.search(query, profileId, scorerId, languageCode));
         } catch (Exception e) {
-            Map<String, String> error = Map.of("error", String.valueOf(e.getMessage()));
+            // 連線失敗的訊息裡可能帶著網址（含 api_key），回給瀏覽器前先遮掉
+            Map<String, String> error = Map.of("error", Secrets.mask(String.valueOf(e.getMessage())));
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(error);
         }
     }
@@ -94,6 +102,9 @@ public class SearchController {
     public ResponseEntity<?> images(@RequestParam(name = "q", defaultValue = "") String query,
                                     @RequestParam(name = "profile", required = false) String profileId,
                                     @RequestParam(name = "lang", required = false) String languageCode) {
+        if (query.length() > MAX_QUERY_LENGTH) {
+            return ResponseEntity.badRequest().body(Map.of("error", "查詢太長（最多 " + MAX_QUERY_LENGTH + " 個字）"));
+        }
         if (!imageSearchService.isEnabled()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("error", "圖片搜尋需要 SERPAPI_KEY（見 .env.example）"));
@@ -102,7 +113,7 @@ public class SearchController {
             return ResponseEntity.ok(imageSearchService.search(query, profileId, languageCode));
         } catch (Exception e) {
             // 連線失敗的訊息裡可能帶著網址（含 api_key），回給瀏覽器前先遮掉
-            String message = String.valueOf(e.getMessage()).replaceAll("api_key=[^&\\s\"]+", "api_key=***");
+            String message = Secrets.mask(String.valueOf(e.getMessage()));
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", message));
         }
     }

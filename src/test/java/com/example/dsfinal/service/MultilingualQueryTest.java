@@ -30,7 +30,7 @@ class MultilingualQueryTest {
         profiles = new ProfileRegistry(languages);
         ResultScorer none = (ctx, r) -> 0;
         service = new SearchService(List.of(), Map.of("none", none), profiles, languages, null, null,
-                "none", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true);
+                "none", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
     }
 
     /** 介面是中文，使用者輸入 query，選「寵物主人」：回傳 [偵測到的語言, 實際送出的查詢] */

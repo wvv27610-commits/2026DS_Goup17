@@ -1,15 +1,19 @@
 package com.example.dsfinal.service;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.language.LanguageRegistry;
 import com.example.dsfinal.model.ImageResponse;
+import com.example.dsfinal.model.ImageResult;
 import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.provider.SerpApiImageProvider;
+import com.example.dsfinal.util.TtlCache;
 
 /**
  * 圖片搜尋流程：
@@ -25,13 +29,18 @@ public class ImageSearchService {
     private final SearchService searchService;
     private final ProfileRegistry profiles;
     private final LanguageRegistry languages;
+    /** 圖片結果也快取（和網頁搜尋同樣的設定）：同一個查詢不重複花 SerpApi 額度 */
+    private final TtlCache<String, List<ImageResult>> cache;
 
     public ImageSearchService(SerpApiImageProvider provider, SearchService searchService,
-                              ProfileRegistry profiles, LanguageRegistry languages) {
+                              ProfileRegistry profiles, LanguageRegistry languages,
+                              @Value("${search.cache-size:200}") int cacheSize,
+                              @Value("${search.cache-minutes:30}") int cacheMinutes) {
         this.provider = provider;
         this.searchService = searchService;
         this.profiles = profiles;
         this.languages = languages;
+        this.cache = new TtlCache<>(cacheSize, cacheMinutes, TimeUnit.MINUTES);
     }
 
     /** 有設定 SERPAPI_KEY 才能搜圖片 */
@@ -52,6 +61,12 @@ public class ImageSearchService {
             return new ImageResponse(List.of(), "", profile.id(), language.code());
         }
         String searchedQuery = searchService.buildSearchedQuery(query.trim(), profile, language);
-        return new ImageResponse(provider.search(searchedQuery, language), searchedQuery, profile.id(), language.code());
+        String key = language.code() + "\n" + searchedQuery;
+        List<ImageResult> images = cache.get(key);
+        if (images == null) {
+            images = provider.search(searchedQuery, language);
+            cache.put(key, images);
+        }
+        return new ImageResponse(images, searchedQuery, profile.id(), language.code());
     }
 }

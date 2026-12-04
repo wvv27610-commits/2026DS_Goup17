@@ -182,4 +182,26 @@ class HtmlKeywordExtractorTest {
         }
         assertEquals(1, downloads.get());
     }
+
+    @Test
+    void concurrentDownloadsAreLimited() throws Exception {
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger maxRunning = new AtomicInteger();
+        HtmlKeywordExtractor ex = new HtmlKeywordExtractor(100, 60, 3) {
+            @Override
+            protected PageContent download(String url) {
+                maxRunning.accumulateAndGet(running.incrementAndGet(), Math::max);
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                running.decrementAndGet();
+                return new PageContent("t", "內文", List.of());
+            }
+        };
+        List<String> urls = java.util.stream.IntStream.range(0, 12).mapToObj(i -> "u" + i).toList();
+        com.example.dsfinal.util.Parallel.forEach(urls, ex::fetch);
+        assertEquals(3, maxRunning.get());   // 12 個網址同時要，但最多 3 個一起下載
+    }
 }
