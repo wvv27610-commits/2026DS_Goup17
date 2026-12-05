@@ -27,6 +27,7 @@
 17. [老師的三點要求：外部搜尋引擎、Sublink、多語言輸入](#17-老師的三點要求外部搜尋引擎sublink多語言輸入)
 18. [速度、快取與 API key 保護](#18-速度快取與-api-key-保護)
 19. [和 Gemini 自動比較（Stage 6）](#19-和-gemini-自動比較stage-6)
+20. [放上網路（Stage 5）：Docker、Render、次數限制](#20-放上網路stage-5dockerrender次數限制)
 
 ---
 
@@ -121,6 +122,8 @@ src/main/java/com/example/dsfinal/
 │   ├── RelatedKeywordMiner.java         相關關鍵字（第 16 節）
 │   ├── RelatedSearchCleaner.java        整理相關搜尋（第 16 節）
 │   ├── LlmPromptBuilder.java            和 LLM 比較的提示詞（第 16 節）
+│   ├── LlmCompareService.java           和 LLM 自動比較（第 19 節）
+│   ├── RateLimitService.java            搜尋次數限制（第 20 節）
 │   └── ImageSearchService.java          圖片搜尋流程（第 15 節）
 ├── provider/                          ★ 搜尋來源
 │   ├── SearchProvider.java              接口（所有來源都要實作它）
@@ -143,13 +146,17 @@ src/main/java/com/example/dsfinal/
 ├── crawler/                           下載網頁
 │   ├── HtmlKeywordExtractor.java        下載網頁、取主要內文和連結、LRU 快取（第 14 節）
 │   ├── LinkTreeBuilder.java             用 BFS 建連結樹（第 11 節）
-│   └── LinkTree.java、LinkNode.java     連結樹的資料結構
+│   ├── LinkTree.java、LinkNode.java     連結樹的資料結構
+│   └── UrlChecker.java                  LLM 給的網址打不開時查原因（第 19 節）
+├── llm/                               和 LLM 比較：Gemini、OpenAI 相容 API（第 19 節）
+├── util/                              小工具：Parallel、TtlCache、Secrets（第 18 節）、Json（第 19 節）、RateLimiter（第 20 節）
 ├── profile/                           身份（Profile、ProfileGroup、ProfileRegistry、ProfileLocalizer）
 ├── language/                          語言（Language、LanguageRegistry）
 └── model/                             資料格式（SearchResult、SearchResponse、PageStats、RelatedKeyword、ScorerInfo、ImageResult、ImageResponse）
 
 src/main/resources/
 ├── application.properties             設定檔
+├── application-cloud.properties       放在雲端主機時的設定（第 20 節）
 ├── profiles.json、profiles.en.json    身份和關鍵字權重（中文／英文）
 ├── profiles.th.json、profiles.ru.json 泰文／俄文的身份關鍵字（第 17 節）
 ├── languages.json                     支援的語言（介面語言 + 只用來搜尋的語言）
@@ -159,7 +166,9 @@ src/main/resources/
     ├── css/style.css
     └── i18n/zh-TW.json、en.json         網頁上的文字
 
-src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scoring、service）
+src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scoring、service、llm、util）
+
+Dockerfile、.dockerignore              放上網路用（第 20 節）
 ```
 
 搜尋流程：
@@ -873,3 +882,58 @@ OPENAI_COMPAT_NAME=OpenRouter
 | `UrlCheckerTest` | HTTP 狀態碼和連線錯誤（網域不存在、逾時）的分類 |
 | `JsonTest` | 解析 chat/completions 回傳、中文和 emoji 跳脫字元、不是 JSON 時報錯 |
 | `LlmCompareServiceTest` | 同網址／同網站／打不開／不相關網頁的判斷、比較數字、LLM 回答有快取、只列出有 key 的 LLM |
+
+---
+
+## 20. 放上網路（Stage 5）：Docker、Render、次數限制
+
+網站放在 [Render](https://render.com) 的免費方案：用 repo 裡的 `Dockerfile` 自動編譯、啟動，不用綁信用卡。
+
+### 免費方案的限制
+
+| 限制 | 影響 | 怎麼辦 |
+|---|---|---|
+| 記憶體 512 MB、CPU 很少 | 搜尋比自己電腦慢 | `application-cloud.properties` 把同時下載數、快取調小 |
+| 15 分鐘沒人用就休眠 | 第一次打開要等約 1 分鐘叫醒 | Demo 前先打開網站、搜尋一次 |
+| 每月 750 小時 | 一個服務整個月開著剛好夠 | 只開一個服務 |
+
+### 部署步驟
+
+1. 到 <https://render.com> 用 GitHub 帳號登入
+2. **New → Web Service**，選這個 repo，分支選 `main`
+3. Language 選 **Docker**（Render 會自己找到 `Dockerfile`），Instance Type 選 **Free**
+4. **Environment Variables** 填 API key（和自己電腦 `.env` 裡的一樣，**每個人自己填，不要貼到群組**）：
+   `SERPAPI_KEY`、`BRAVE_API_KEY`、`TAVILY_API_KEY`、`GEMINI_API_KEY`（沒有的就不填）
+5. 按 **Deploy**：第一次編譯約 5～10 分鐘，完成後網址是 `https://名稱.onrender.com`
+6. 之後 push 到 `main`，Render 會自動重新部署
+
+### 放上網路後多做的事
+
+| 檔案 | 做什麼 |
+|---|---|
+| `Dockerfile` | 兩階段：先用 Maven 編譯成 jar，再只放 JRE + jar 執行（映像檔小）；JVM 參數配合 512 MB 記憶體 |
+| `.dockerignore` | `.env`、`target` 等不放進映像檔，**key 不會跟著映像檔外流** |
+| `application-cloud.properties` | 雲端專用設定（`SPRING_PROFILES_ACTIVE=cloud`）：同時下載 16 個、快取調小、每日次數上限 |
+| `util/RateLimiter.java` | 滑動視窗限流：每個 IP 一個 `Deque` 存最近的請求時間，超過視窗的從隊頭拿掉；所有 IP 放在 LRU 的 `LinkedHashMap`，記憶體有上限 |
+| `service/RateLimitService.java` | 每個 IP 每分鐘最多 12 次搜尋、3 次 LLM 比較；全站每天最多 300 次搜尋、50 次 LLM 比較（雲端才限制每日次數）。超過回 429 和 `Retry-After`，畫面顯示「請 N 秒後再試」 |
+
+**為什麼要限制次數**：網站公開後任何人都能用，SerpApi、Gemini 的額度是我們的。沒有限制的話，一個人一直按、或很多人一起用，額度一下就用完，demo 時就搜不到了。
+
+**為什麼用滑動視窗**：固定視窗（每分鐘整點歸零）可以在 59 秒和 61 秒各打滿一次，等於 2 秒內用了兩倍額度；滑動視窗看的永遠是「最近 60 秒」。
+
+### 設定
+
+| 設定（環境變數） | 預設 | 意思 |
+|---|---|---|
+| `ratelimit.search-per-minute`（`RATE_LIMIT_SEARCH_PER_MINUTE`） | 12 | 每個 IP 每分鐘幾次搜尋（網頁＋圖片） |
+| `ratelimit.llm-per-minute`（`RATE_LIMIT_LLM_PER_MINUTE`） | 3 | 每個 IP 每分鐘幾次 LLM 比較 |
+| `ratelimit.search-per-day`（`RATE_LIMIT_SEARCH_PER_DAY`） | 自己電腦 0、雲端 300 | 全站每天幾次搜尋（0 = 不限制） |
+| `ratelimit.llm-per-day`（`RATE_LIMIT_LLM_PER_DAY`） | 自己電腦 0、雲端 50 | 全站每天幾次 LLM 比較 |
+
+### 測試
+
+| 測試檔 | 驗證 |
+|---|---|
+| `RateLimiterTest` | 超過次數被擋並算出要等多久、滑動視窗最舊的過期就有空位、被擋的不佔額度、0 = 不限制、IP 太多時丟掉最久沒出現的 |
+| `RateLimitServiceTest` | 每個 IP 分開算、搜尋和 LLM 分開算、全站每日上限大家共用、從 `X-Forwarded-For` 取 IP |
+
