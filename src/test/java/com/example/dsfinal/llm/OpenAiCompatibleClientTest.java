@@ -98,4 +98,29 @@ class OpenAiCompatibleClientTest {
         assertTrue(e.getMessage().contains("OPENAI_COMPAT_API_KEY"), e.getMessage());
         assertEquals(1, client.bodies.size());
     }
+
+    @Test
+    void readsJsonEvenWhenLabelledAsPlainText() {
+        // GitHub Models 有時候 Content-Type 寫 text/plain：先收文字再自己解析
+        String raw = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"1. A | https://a.com | x\"}}]}";
+        assertEquals("1. A | https://a.com | x",
+                OpenAiCompatibleClient.parseText(OpenAiCompatibleClient.toMap(raw, "GPT-4.1"), "GPT-4.1"));
+    }
+
+    @Test
+    void nonJsonAnswerShowsWhatCameBackWithoutTheKey() {
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> OpenAiCompatibleClient.toMap("<html>Moved: https://x.com/?token=secret123</html>", "GPT-4.1"));
+        assertTrue(e.getMessage().contains("OPENAI_COMPAT_BASE_URL"), e.getMessage());
+        assertTrue(e.getMessage().contains("<html>Moved"), e.getMessage());
+        assertFalse(e.getMessage().contains("secret123"), e.getMessage());
+        assertThrows(IllegalStateException.class, () -> OpenAiCompatibleClient.toMap("  ", "GPT-4.1"));
+    }
+
+    @Test
+    void recognisesRetiredGitHubModels() {
+        assertTrue(OpenAiCompatibleClient.isRetiredGitHubModels("https://models.github.ai/inference", "OK"));
+        assertFalse(OpenAiCompatibleClient.isRetiredGitHubModels("https://openrouter.ai/api/v1", "OK"));
+        assertFalse(OpenAiCompatibleClient.isRetiredGitHubModels("https://models.github.ai/inference", "{\"choices\":[]}"));
+    }
 }

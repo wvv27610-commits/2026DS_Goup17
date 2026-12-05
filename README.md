@@ -27,6 +27,7 @@
 17. [老師的三點要求：外部搜尋引擎、Sublink、多語言輸入](#17-老師的三點要求外部搜尋引擎sublink多語言輸入)
 18. [速度、快取與 API key 保護](#18-速度快取與-api-key-保護)
 19. [和 Gemini 自動比較（Stage 6）](#19-和-gemini-自動比較stage-6)
+20. [放上網路（Stage 5）：Docker、Render、次數限制](#20-放上網路stage-5dockerrender次數限制)
 
 ---
 
@@ -121,6 +122,8 @@ src/main/java/com/example/dsfinal/
 │   ├── RelatedKeywordMiner.java         相關關鍵字（第 16 節）
 │   ├── RelatedSearchCleaner.java        整理相關搜尋（第 16 節）
 │   ├── LlmPromptBuilder.java            和 LLM 比較的提示詞（第 16 節）
+│   ├── LlmCompareService.java           和 LLM 自動比較（第 19 節）
+│   ├── RateLimitService.java            搜尋次數限制（第 20 節）
 │   └── ImageSearchService.java          圖片搜尋流程（第 15 節）
 ├── provider/                          ★ 搜尋來源
 │   ├── SearchProvider.java              接口（所有來源都要實作它）
@@ -143,13 +146,17 @@ src/main/java/com/example/dsfinal/
 ├── crawler/                           下載網頁
 │   ├── HtmlKeywordExtractor.java        下載網頁、取主要內文和連結、LRU 快取（第 14 節）
 │   ├── LinkTreeBuilder.java             用 BFS 建連結樹（第 11 節）
-│   └── LinkTree.java、LinkNode.java     連結樹的資料結構
+│   ├── LinkTree.java、LinkNode.java     連結樹的資料結構
+│   └── UrlChecker.java                  LLM 給的網址打不開時查原因（第 19 節）
+├── llm/                               和 LLM 比較：Gemini、OpenAI 相容 API（第 19 節）
+├── util/                              小工具：Parallel、TtlCache、Secrets（第 18 節）、Json（第 19 節）、RateLimiter（第 20 節）
 ├── profile/                           身份（Profile、ProfileGroup、ProfileRegistry、ProfileLocalizer）
 ├── language/                          語言（Language、LanguageRegistry）
 └── model/                             資料格式（SearchResult、SearchResponse、PageStats、RelatedKeyword、ScorerInfo、ImageResult、ImageResponse）
 
 src/main/resources/
 ├── application.properties             設定檔
+├── application-cloud.properties       放在雲端主機時的設定（第 20 節）
 ├── profiles.json、profiles.en.json    身份和關鍵字權重（中文／英文）
 ├── profiles.th.json、profiles.ru.json 泰文／俄文的身份關鍵字（第 17 節）
 ├── languages.json                     支援的語言（介面語言 + 只用來搜尋的語言）
@@ -159,7 +166,9 @@ src/main/resources/
     ├── css/style.css
     └── i18n/zh-TW.json、en.json         網頁上的文字
 
-src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scoring、service）
+src/test/java/com/example/dsfinal/     單元測試（crawler、profile、scoring、service、llm、util）
+
+Dockerfile、.dockerignore              放上網路用（第 20 節）
 ```
 
 搜尋流程：
@@ -801,16 +810,16 @@ SerpApi 的 key 放在網址裡送出（`...&api_key=xxx`）。連線逾時或�
 
 ```properties
 OPENAI_COMPAT_API_KEY=你的key
-OPENAI_COMPAT_BASE_URL=https://api.groq.com/openai/v1
-OPENAI_COMPAT_MODEL=openai/gpt-oss-120b
-OPENAI_COMPAT_NAME=Groq
+OPENAI_COMPAT_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_COMPAT_MODEL=從 https://openrouter.ai/models 複製結尾是 :free 的模型 ID
+OPENAI_COMPAT_NAME=OpenRouter
 ```
 
 | 服務 | `OPENAI_COMPAT_BASE_URL` | key 在哪裡申請 | 費用 |
 |---|---|---|---|
-| Groq（預設） | `https://api.groq.com/openai/v1` | https://console.groq.com/keys | 有免費方案，不用綁卡 |
-| GitHub Models | `https://models.github.ai/inference` | GitHub 的 personal access token（需要 models 權限） | 有 GitHub 帳號就有免費額度 |
-| OpenRouter | `https://openrouter.ai/api/v1` | https://openrouter.ai/keys | 模型名稱有 `:free` 的不用錢 |
+| OpenRouter（推薦） | `https://openrouter.ai/api/v1` | https://openrouter.ai/keys | 不用綁卡；模型名稱結尾是 `:free` 的不用錢（免費模型每天約 50 次，會變動，到 https://openrouter.ai/models 搜尋 free 複製模型 ID） |
+| Groq | `https://api.groq.com/openai/v1` | https://console.groq.com/keys | 有免費方案，不用綁卡；但新帳號可能被擋（`signup_blocked`） |
+| ~~GitHub Models~~ | ~~`https://models.github.ai/inference`~~ | — | **2026/7/30 已停止服務**：網址還在，但不管送什麼都只回「OK」 |
 | OpenAI | `https://api.openai.com/v1` | https://platform.openai.com | 要先儲值 |
 
 - `OPENAI_COMPAT_MODEL` 照該服務的模型列表填（每家的名稱不一樣，例如 Groq 的 `openai/gpt-oss-120b`）
@@ -825,10 +834,14 @@ OPENAI_COMPAT_NAME=Groq
 | 網址相同 | 兩邊前 10 名完全相同的網址（忽略 http/https、www、結尾的 /） |
 | 同網站 | 兩邊前 10 名有幾個相同的網站（網域相同，例如都有 akc.org） |
 | 網址打得開 | Gemini 給的網址，實際下載得到內容的有幾個（LLM 可能編造網址） |
+| 被網站擋 | 網站回 401／403／429 等，不讓程式下載（例如 Cloudflare）：網址可能是真的，只是爬蟲看不到 |
+| 網址錯誤 | 「沒有這一頁」（404／410：網站是真的，但 LLM 猜錯了路徑）＋「網域不存在」（DNS 查不到：連網站名稱都是編的） |
 | 有出現查詢詞 | 打得開的網頁裡，有出現所有查詢詞的有幾個 |
 | 關鍵字密度 | 身份關鍵字每百字出現幾次（Gemini 打得開的網頁平均 vs 本站下載得到的網頁平均） |
 
-每個網頁旁邊的標籤：打得開／打不開、LLM 自己標不確定、兩邊都有／同網站、關鍵字密度。
+每個網頁旁邊的標籤：打得開／網站擋程式／沒有這一頁／網域不存在／逾時／不是網頁（括號裡是 HTTP 狀態碼）、LLM 自己標不確定、兩邊都有／同網站、關鍵字密度。
+
+「打不開」分原因很重要：很多寵物網站（例如有 Cloudflare 的）會擋程式下載，這種網址用瀏覽器點得開，不能算 LLM 編的。另外 LLM 很常「網站是真的、路徑是編的」：例如網站首頁打得開，但它給的 `/shiba-inu-guide/` 這一頁是 404，所以「沒有這一頁」和「網域不存在」分開標。一般下載失敗時，程式會再用 `UrlChecker` 多等一點（10 秒）重試一次，並記下 HTTP 狀態碼來分類。
 
 ### 收集報告用的數據
 
@@ -851,9 +864,11 @@ OPENAI_COMPAT_NAME=Groq
 | `llm/RetryingLlmClient.java` | 各家共用的流程（template method）：太忙時重試、改用備用模型、逾時；子類別只寫「怎麼送一次請求」 |
 | `llm/LlmErrors.java` | 把 HTTP 錯誤分類（429／5xx 重試、401／403 不重試…）並換成中文說明 |
 | `llm/GeminiClient.java` | Gemini generateContent API，取出回答文字（跳過「思考」部分） |
-| `llm/OpenAiCompatibleClient.java` | OpenAI 相容的 chat/completions API（Groq、GitHub Models、OpenRouter、OpenAI…） |
+| `llm/OpenAiCompatibleClient.java` | OpenAI 相容的 chat/completions API（OpenRouter、Groq、OpenAI…）；用 Java 內建 HttpClient，自己處理轉址和 text/plain 回傳 |
 | `llm/LlmAnswer.java` | 回答文字 + 實際回答的模型 |
 | `llm/LlmAnswerParser.java` | 把回答拆成一筆一筆網頁：容忍 `1.`、`1)`、Markdown 連結、粗體等各種寫法，同網址只算一次 |
+| `crawler/UrlChecker.java` | LLM 給的網址打不開時查原因：沒有這一頁（404）、網域不存在、網站擋程式（403、429…）、逾時、不是網頁 |
+| `util/Json.java` | 小型 JSON 解析器：不管回傳的 Content-Type 寫什麼（有些服務標成 text/plain），都先收文字再自己解析 |
 | `service/LlmCompareService.java` | 流程：本站搜尋 → 問 LLM → 同時下載 LLM 給的網址 → 算比較數字；有設定 key 的 LLM 都能選 |
 | `GET /api/llm-status`、`GET /api/llm-compare?llm=gemini` | 前端用的 API（`llm` 是 `gemini` 或 `openai-compatible`） |
 
@@ -864,4 +879,61 @@ OPENAI_COMPAT_NAME=Groq
 | `LlmAnswerParserTest` | 要求的格式、Markdown 連結和粗體、各種編號、重複網址、沒有網址 |
 | `GeminiClientTest` | 回傳 JSON 取出文字、跳過思考、被擋或空回答時報錯；503 重試一次、還是忙就換備用模型、全部失敗時中文訊息、key 錯誤不重試、模型不存在直接換下一個 |
 | `OpenAiCompatibleClientTest` | chat/completions 回傳格式（字串、分段）、拒絕回答、送出的 model 和 messages、429 重試、key 錯誤指向正確的設定 |
+| `UrlCheckerTest` | HTTP 狀態碼和連線錯誤（網域不存在、逾時）的分類 |
+| `JsonTest` | 解析 chat/completions 回傳、中文和 emoji 跳脫字元、不是 JSON 時報錯 |
 | `LlmCompareServiceTest` | 同網址／同網站／打不開／不相關網頁的判斷、比較數字、LLM 回答有快取、只列出有 key 的 LLM |
+
+---
+
+## 20. 放上網路（Stage 5）：Docker、Render、次數限制
+
+網站放在 [Render](https://render.com) 的免費方案：用 repo 裡的 `Dockerfile` 自動編譯、啟動，不用綁信用卡。
+
+### 免費方案的限制
+
+| 限制 | 影響 | 怎麼辦 |
+|---|---|---|
+| 記憶體 512 MB、CPU 很少 | 搜尋比自己電腦慢 | `application-cloud.properties` 把同時下載數、快取調小 |
+| 15 分鐘沒人用就休眠 | 第一次打開要等約 1 分鐘叫醒 | Demo 前先打開網站、搜尋一次 |
+| 每月 750 小時 | 一個服務整個月開著剛好夠 | 只開一個服務 |
+
+### 部署步驟
+
+1. 到 <https://render.com> 用 GitHub 帳號登入
+2. **New → Web Service**，選這個 repo，分支選 `main`
+3. Language 選 **Docker**（Render 會自己找到 `Dockerfile`），Instance Type 選 **Free**
+4. **Environment Variables** 填 API key（和自己電腦 `.env` 裡的一樣，**每個人自己填，不要貼到群組**）：
+   `SERPAPI_KEY`、`BRAVE_API_KEY`、`TAVILY_API_KEY`、`GEMINI_API_KEY`（沒有的就不填）
+5. 按 **Deploy**：第一次編譯約 5～10 分鐘，完成後網址是 `https://名稱.onrender.com`
+6. 之後 push 到 `main`，Render 會自動重新部署
+
+### 放上網路後多做的事
+
+| 檔案 | 做什麼 |
+|---|---|
+| `Dockerfile` | 兩階段：先用 Maven 編譯成 jar，再只放 JRE + jar 執行（映像檔小）；JVM 參數配合 512 MB 記憶體 |
+| `.dockerignore` | `.env`、`target` 等不放進映像檔，**key 不會跟著映像檔外流** |
+| `application-cloud.properties` | 雲端專用設定（`SPRING_PROFILES_ACTIVE=cloud`）：同時下載 16 個、快取調小、每日次數上限 |
+| `util/RateLimiter.java` | 滑動視窗限流：每個 IP 一個 `Deque` 存最近的請求時間，超過視窗的從隊頭拿掉；所有 IP 放在 LRU 的 `LinkedHashMap`，記憶體有上限 |
+| `service/RateLimitService.java` | 每個 IP 每分鐘最多 12 次搜尋、3 次 LLM 比較；全站每天最多 300 次搜尋、50 次 LLM 比較（雲端才限制每日次數）。超過回 429 和 `Retry-After`，畫面顯示「請 N 秒後再試」 |
+
+**為什麼要限制次數**：網站公開後任何人都能用，SerpApi、Gemini 的額度是我們的。沒有限制的話，一個人一直按、或很多人一起用，額度一下就用完，demo 時就搜不到了。
+
+**為什麼用滑動視窗**：固定視窗（每分鐘整點歸零）可以在 59 秒和 61 秒各打滿一次，等於 2 秒內用了兩倍額度；滑動視窗看的永遠是「最近 60 秒」。
+
+### 設定
+
+| 設定（環境變數） | 預設 | 意思 |
+|---|---|---|
+| `ratelimit.search-per-minute`（`RATE_LIMIT_SEARCH_PER_MINUTE`） | 12 | 每個 IP 每分鐘幾次搜尋（網頁＋圖片） |
+| `ratelimit.llm-per-minute`（`RATE_LIMIT_LLM_PER_MINUTE`） | 3 | 每個 IP 每分鐘幾次 LLM 比較 |
+| `ratelimit.search-per-day`（`RATE_LIMIT_SEARCH_PER_DAY`） | 自己電腦 0、雲端 300 | 全站每天幾次搜尋（0 = 不限制） |
+| `ratelimit.llm-per-day`（`RATE_LIMIT_LLM_PER_DAY`） | 自己電腦 0、雲端 50 | 全站每天幾次 LLM 比較 |
+
+### 測試
+
+| 測試檔 | 驗證 |
+|---|---|
+| `RateLimiterTest` | 超過次數被擋並算出要等多久、滑動視窗最舊的過期就有空位、被擋的不佔額度、0 = 不限制、IP 太多時丟掉最久沒出現的 |
+| `RateLimitServiceTest` | 每個 IP 分開算、搜尋和 LLM 分開算、全站每日上限大家共用、從 `X-Forwarded-For` 取 IP |
+

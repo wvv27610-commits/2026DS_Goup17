@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.crawler.LinkTreeBuilder;
+import com.example.dsfinal.crawler.UrlChecker;
 import com.example.dsfinal.language.LanguageRegistry;
 import com.example.dsfinal.llm.LlmAnswer;
 import com.example.dsfinal.llm.LlmClient;
@@ -28,20 +29,28 @@ import com.example.dsfinal.scoring.MyScorer;
  * Stage 6 自動比較（不連網路）：
  *   本站：a.com、b.com、c.com（假搜尋來源）
  *   LLM ：https://www.a.com/（同網址）、https://b.com/other（同網站不同頁）、https://fake.com/（打不開，LLM 自己標不確定）、
- *         https://cat.com/（打得開，但沒有提到柴犬）
+ *         https://cat.com/（打得開，但沒有提到柴犬）、https://blocked.com/（網站擋程式，403）
  */
 class LlmCompareServiceTest {
 
     private static class FakeWeb extends HtmlKeywordExtractor {
         @Override
         protected PageContent download(String url) {
-            if (url.contains("fake.com")) {
+            if (url.contains("fake.com") || url.contains("blocked.com")) {
                 return PageContent.EMPTY;
             }
             if (url.contains("cat.com")) {
                 return new PageContent("貓", "貓咪的日常照顧 ".repeat(20), List.of());
             }
             return new PageContent("柴犬", "柴犬 狗 飼料 散步 ".repeat(30), List.of());
+        }
+    }
+
+    /** 打不開的原因：fake.com 不存在（404），blocked.com 擋程式（403） */
+    private static class FakeChecker extends UrlChecker {
+        @Override
+        protected Result open(String url) {
+            return url.contains("blocked.com") ? Result.of(Status.BLOCKED, 403) : Result.of(Status.NOT_FOUND, 404);
         }
     }
 
@@ -99,6 +108,7 @@ class LlmCompareServiceTest {
                     2. B 站其他頁 | https://b.com/other | 同網站
                     3. 不存在 | https://fake.com/ | 編的（不確定）
                     4. 貓網站 | https://cat.com/ | 不相關
+                    5. 擋爬蟲 | https://blocked.com/ | 網站擋程式
                     柴犬是日本犬種。""", "FakeLLM (backup-model)");
         }
     }
@@ -114,7 +124,8 @@ class LlmCompareServiceTest {
         MyScorer my = new MyScorer(web, trees, 200, 3, 2, -3, 0.5);
         SearchService search = new SearchService(List.of(new FakeProvider()), Map.of("my", my), profiles, languages,
                 web, trees, "my", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
-        service = new LlmCompareService(List.of(llm, new OffLlm()), search, profiles, languages, web, 200, 30);
+        service = new LlmCompareService(List.of(llm, new OffLlm()), search, profiles, languages, web,
+                new FakeChecker(), 200, 30);
     }
 
     @Test
@@ -123,7 +134,7 @@ class LlmCompareServiceTest {
 
         assertEquals("FakeLLM (backup-model)", r.llm());   // 寫實際回答的模型
         assertTrue(llm.lastPrompt.contains("查詢：柴犬"));      // 和「複製 LLM 提示詞」同一段
-        assertEquals(4, r.llmPages().size());
+        assertEquals(5, r.llmPages().size());
         assertEquals(3, r.ourPages().size());
 
         LlmPage a = r.llmPages().get(0);
@@ -133,14 +144,22 @@ class LlmCompareServiceTest {
         assertTrue(b.sameSite());
         LlmPage fake = r.llmPages().get(2);
         assertFalse(fake.reachable());
+        assertEquals("not-found", fake.status());
+        assertEquals(404, fake.httpStatus());
         assertTrue(fake.unsure());
         assertEquals(0.0, fake.keywordDensity(), 0);
         LlmPage cat = r.llmPages().get(3);
         assertTrue(cat.reachable());
+        assertEquals("ok", cat.status());
         assertFalse(cat.containsQuery());
+        LlmPage blocked = r.llmPages().get(4);
+        assertFalse(blocked.reachable());
+        assertEquals("blocked", blocked.status());
 
-        assertEquals(4, r.metrics().llmCount());
+        assertEquals(5, r.metrics().llmCount());
         assertEquals(3, r.metrics().llmReachable());
+        assertEquals(1, r.metrics().llmBlocked());
+        assertEquals(1, r.metrics().llmNotFound());
         assertEquals(2, r.metrics().llmContainsQuery());
         assertEquals(1, r.metrics().sameUrls());
         assertEquals(2, r.metrics().sameSites());
