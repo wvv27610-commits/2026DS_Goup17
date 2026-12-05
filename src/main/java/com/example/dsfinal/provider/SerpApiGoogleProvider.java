@@ -9,6 +9,8 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.util.KeyPool;
+
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.model.SearchResult;
 
@@ -28,12 +30,13 @@ public class SerpApiGoogleProvider implements SearchProvider {
     private static final String NO_RESULTS_MESSAGE = "Google hasn't returned any results for this query.";
 
     private final RestClient http = RestClient.create();
-    private final String apiKey;
+    private final KeyPool keys;
     private final int resultCount;
 
+    /** @param apiKey 一把或多把 key（逗號隔開，組員的額度合起來輪流用，見 KeyPool） */
     public SerpApiGoogleProvider(@Value("${serpapi.key:}") String apiKey,
                                  @Value("${search.results-per-provider:10}") int resultCount) {
-        this.apiKey = apiKey;
+        this.keys = new KeyPool(apiKey);
         this.resultCount = resultCount;
     }
 
@@ -44,7 +47,7 @@ public class SerpApiGoogleProvider implements SearchProvider {
 
     @Override
     public boolean isEnabled() {
-        return !apiKey.isBlank();
+        return !keys.isEmpty();
     }
 
     @Override
@@ -65,11 +68,13 @@ public class SerpApiGoogleProvider implements SearchProvider {
     }
 
     private ProviderResponse request(String query, String hl, String gl) {
-        Map<String, Object> body = http.get()
-                .uri(URL, query, hl, gl, resultCount, apiKey)
-                .retrieve()
-                .body(new ParameterizedTypeReference<Map<String, Object>>() {});
-        return parse(body, name());
+        return keys.withKey(key -> {
+            Map<String, Object> body = http.get()
+                    .uri(URL, query, hl, gl, resultCount, key)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+            return parse(body, name());   // 額度用完時 SerpApi 也可能回 200 + error，在這裡丟例外才會換下一把
+        });
     }
 
     /** 把 SerpApi 回傳的 JSON 轉成結果和相關搜尋（拆出來方便測試） */

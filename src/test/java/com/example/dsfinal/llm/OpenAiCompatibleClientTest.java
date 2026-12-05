@@ -60,7 +60,7 @@ class OpenAiCompatibleClientTest {
         }
 
         @Override
-        protected Map<String, Object> call(Map<String, Object> body) {
+        protected Map<String, Object> call(String apiKey, Map<String, Object> body) {
             bodies.add(body);
             String next = script.isEmpty() ? "ok" : script.remove(0);
             if (!next.equals("ok")) {

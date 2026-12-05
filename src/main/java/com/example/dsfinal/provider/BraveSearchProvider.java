@@ -9,6 +9,8 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.util.KeyPool;
+
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.model.SearchResult;
 
@@ -26,12 +28,13 @@ public class BraveSearchProvider implements SearchProvider {
     private static final int MAX_COUNT = 20;   // Brave 一次最多 20 筆
 
     private final RestClient http = RestClient.create();
-    private final String apiKey;
+    private final KeyPool keys;
     private final int resultCount;
 
+    /** @param apiKey 一把或多把 key（逗號隔開，見 KeyPool） */
     public BraveSearchProvider(@Value("${brave.key:}") String apiKey,
                                @Value("${search.results-per-provider:10}") int resultCount) {
-        this.apiKey = apiKey;
+        this.keys = new KeyPool(apiKey);
         this.resultCount = Math.min(resultCount, MAX_COUNT);
     }
 
@@ -42,7 +45,7 @@ public class BraveSearchProvider implements SearchProvider {
 
     @Override
     public boolean isEnabled() {
-        return !apiKey.isBlank();
+        return !keys.isEmpty();
     }
 
     @Override
@@ -57,12 +60,12 @@ public class BraveSearchProvider implements SearchProvider {
     }
 
     private List<SearchResult> search(String query, String lang, String country) {
-        Map<String, Object> body = http.get()
+        Map<String, Object> body = keys.withKey(key -> http.get()
                 .uri(URL, query, resultCount, country, lang)
                 .header("Accept", "application/json")
-                .header("X-Subscription-Token", apiKey)
+                .header("X-Subscription-Token", key)
                 .retrieve()
-                .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+                .body(new ParameterizedTypeReference<Map<String, Object>>() {}));
 
         List<SearchResult> results = new ArrayList<>();
         if (body != null && body.get("web") instanceof Map<?, ?> web && web.get("results") instanceof List<?> items) {

@@ -36,7 +36,6 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
             .connectTimeout(Duration.ofSeconds(15))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
-    private final String apiKey;
     private final String baseUrl;
     private final String displayName;
     private final LlmErrors errors;
@@ -54,8 +53,7 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
                                   @Value("${openai-compat.name:Groq}") String displayName,
                                   @Value("${openai-compat.timeout-seconds:45}") int timeoutSeconds,
                                   @Value("${openai-compat.retry-delay-ms:2000}") long retryDelayMs) {
-        super(model, fallbackModels, timeoutSeconds, retryDelayMs);
-        this.apiKey = apiKey == null ? "" : apiKey.trim();
+        super(apiKey, model, fallbackModels, timeoutSeconds, retryDelayMs);
         this.baseUrl = baseUrl.trim().replaceAll("/+$", "");
         this.displayName = displayName.isBlank() ? "OpenAI 相容" : displayName.trim();
         this.errors = new LlmErrors(this.displayName, "OPENAI_COMPAT_API_KEY", ".env 的 OPENAI_COMPAT_MODEL");
@@ -72,11 +70,6 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
     }
 
     @Override
-    public boolean isEnabled() {
-        return !apiKey.isBlank();
-    }
-
-    @Override
     protected LlmErrors errors() {
         return errors;
     }
@@ -87,11 +80,11 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
     }
 
     @Override
-    protected String request(String modelName, String prompt) {
+    protected String request(String apiKey, String modelName, String prompt) {
         Map<String, Object> body = Map.of(
                 "model", modelName,
                 "messages", List.of(Map.of("role", "user", "content", prompt)));
-        return parseText(call(body), displayName);
+        return parseText(call(apiKey, body), displayName);
     }
 
     /**
@@ -102,9 +95,9 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
      *   - 轉址（3xx）：同一個網站就照新網址再 POST 一次（不會像一般轉址那樣變成 GET）；換網站就停下來，顯示新網址
      *   - 4xx/5xx：錯誤訊息開頭是狀態碼（和 Spring 一樣），RetryingLlmClient 才知道要不要重試
      */
-    protected Map<String, Object> call(Map<String, Object> body) {
+    protected Map<String, Object> call(String apiKey, Map<String, Object> body) {
         String json = Json.write(body);
-        HttpResponse<String> response = withTimeout(() -> post(URI.create(baseUrl + "/chat/completions"), json, 0));
+        HttpResponse<String> response = withTimeout(() -> post(URI.create(baseUrl + "/chat/completions"), apiKey, json, 0));
         if (isRetiredGitHubModels(baseUrl, response.body())) {
             throw new IllegalStateException("GitHub Models 已經在 2026/7/30 停止服務（現在不管送什麼都只回「OK」），"
                     + "請改用 OpenRouter 等其他服務：修改 .env 的 OPENAI_COMPAT_* 設定，見 README 第 19 節");
@@ -112,7 +105,7 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
         return toMap(response.body(), displayName, response.statusCode());
     }
 
-    private HttpResponse<String> post(URI uri, String json, int redirects) throws Exception {
+    private HttpResponse<String> post(URI uri, String apiKey, String json, int redirects) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Authorization", "Bearer " + apiKey)
@@ -127,7 +120,7 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
             URI next = location.isEmpty() ? null : uri.resolve(location);
             if (next != null && redirects < 3 && "https".equalsIgnoreCase(next.getScheme())
                     && uri.getHost().equalsIgnoreCase(next.getHost())) {
-                return post(next, json, redirects + 1);
+                return post(next, apiKey, json, redirects + 1);
             }
             throw new IllegalStateException(displayName + " 回傳轉址（" + code + "）到 "
                     + (location.isEmpty() ? "（沒有寫新網址）" : Secrets.mask(location))

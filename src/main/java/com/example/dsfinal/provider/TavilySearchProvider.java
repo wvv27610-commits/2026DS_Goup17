@@ -10,6 +10,8 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.util.KeyPool;
+
 import com.example.dsfinal.model.SearchResult;
 
 /**
@@ -27,12 +29,13 @@ public class TavilySearchProvider implements SearchProvider {
     private static final int MAX_COUNT = 20;   // Tavily 一次最多 20 筆
 
     private final RestClient http = RestClient.create();
-    private final String apiKey;
+    private final KeyPool keys;
     private final int resultCount;
 
+    /** @param apiKey 一把或多把 key（逗號隔開，見 KeyPool） */
     public TavilySearchProvider(@Value("${tavily.key:}") String apiKey,
                                 @Value("${search.results-per-provider:10}") int resultCount) {
-        this.apiKey = apiKey;
+        this.keys = new KeyPool(apiKey);
         this.resultCount = Math.min(resultCount, MAX_COUNT);
     }
 
@@ -43,7 +46,7 @@ public class TavilySearchProvider implements SearchProvider {
 
     @Override
     public boolean isEnabled() {
-        return !apiKey.isBlank();
+        return !keys.isEmpty();
     }
 
     @Override
@@ -54,13 +57,13 @@ public class TavilySearchProvider implements SearchProvider {
                 "search_depth", "basic",     // basic 每次搜尋花 1 點額度，advanced 花 2 點
                 "include_answer", false);
 
-        Map<String, Object> body = http.post()
+        Map<String, Object> body = keys.withKey(key -> http.post()
                 .uri(URL)
-                .header("Authorization", "Bearer " + apiKey)
+                .header("Authorization", "Bearer " + key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
                 .retrieve()
-                .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+                .body(new ParameterizedTypeReference<Map<String, Object>>() {}));
 
         List<SearchResult> results = new ArrayList<>();
         if (body != null && body.get("results") instanceof List<?> items) {

@@ -9,6 +9,8 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.util.KeyPool;
+
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.model.ImageResult;
 
@@ -28,26 +30,29 @@ public class SerpApiImageProvider {
     private static final String NO_RESULTS_HINT = "hasn't returned any results";
 
     private final RestClient http = RestClient.create();
-    private final String apiKey;
+    private final KeyPool keys;
     private final int maxResults;
 
+    /** @param apiKey 一把或多把 key（逗號隔開，見 KeyPool） */
     public SerpApiImageProvider(@Value("${serpapi.key:}") String apiKey,
                                 @Value("${search.image-results:40}") int maxResults) {
-        this.apiKey = apiKey;
+        this.keys = new KeyPool(apiKey);
         this.maxResults = maxResults;
     }
 
     public boolean isEnabled() {
-        return !apiKey.isBlank();
+        return !keys.isEmpty();
     }
 
     /** 依語言設定 hl 和 gl（設定在 languages.json），和網頁搜尋一樣 */
     public List<ImageResult> search(String query, Language language) {
-        Map<String, Object> body = http.get()
-                .uri(URL, query, language.googleHl(), language.googleGl(), apiKey)
-                .retrieve()
-                .body(new ParameterizedTypeReference<Map<String, Object>>() {});
-        return parse(body, maxResults);
+        return keys.withKey(key -> {
+            Map<String, Object> body = http.get()
+                    .uri(URL, query, language.googleHl(), language.googleGl(), key)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+            return parse(body, maxResults);
+        });
     }
 
     /** 把 SerpApi 的 JSON 轉成圖片結果（獨立出來方便測試）。有 error 欄位就丟例外，「沒有結果」除外。 */

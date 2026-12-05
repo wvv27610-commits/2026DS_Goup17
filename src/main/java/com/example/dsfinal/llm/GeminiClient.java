@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClient;
  * 呼叫 Google Gemini API（generateContent）。
  *
  * 免費方案：到 https://aistudio.google.com 用 Google 帳號建立 API key，不用綁卡，放進 .env 的 GEMINI_API_KEY。
+ * 組員的 key 可以一起放（逗號隔開），輪流用、額度加總（見 RetryingLlmClient、KeyPool）。
  * key 放在 header（x-goog-api-key），不放在網址，錯誤訊息裡不會出現 key。
  * 太忙時自動重試、改用 gemini.fallback-models 的備用模型（見 RetryingLlmClient）。
  */
@@ -26,7 +27,6 @@ public class GeminiClient extends RetryingLlmClient {
     private static final LlmErrors ERRORS = new LlmErrors("Gemini", "GEMINI_API_KEY", "application.properties 的 gemini.model");
 
     private final RestClient http = RestClient.create();
-    private final String apiKey;
 
     /** 測試用：預設的備用模型、重試前等 2 秒 */
     public GeminiClient(String apiKey, String model, int timeoutSeconds) {
@@ -39,8 +39,7 @@ public class GeminiClient extends RetryingLlmClient {
                         @Value("${gemini.fallback-models:" + DEFAULT_FALLBACKS + "}") String fallbackModels,
                         @Value("${gemini.timeout-seconds:45}") int timeoutSeconds,
                         @Value("${gemini.retry-delay-ms:2000}") long retryDelayMs) {
-        super(model, fallbackModels, timeoutSeconds, retryDelayMs);
-        this.apiKey = apiKey == null ? "" : apiKey.trim();
+        super(apiKey, model, fallbackModels, timeoutSeconds, retryDelayMs);
     }
 
     @Override
@@ -54,11 +53,6 @@ public class GeminiClient extends RetryingLlmClient {
     }
 
     @Override
-    public boolean isEnabled() {
-        return !apiKey.isBlank();
-    }
-
-    @Override
     protected LlmErrors errors() {
         return ERRORS;
     }
@@ -69,13 +63,13 @@ public class GeminiClient extends RetryingLlmClient {
     }
 
     @Override
-    protected String request(String modelName, String prompt) {
+    protected String request(String apiKey, String modelName, String prompt) {
         Map<String, Object> body = Map.of("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
-        return parseText(call(modelName, body));
+        return parseText(call(apiKey, modelName, body));
     }
 
     /** 實際送出一次請求（測試時覆寫，模擬 503 等狀況） */
-    protected Map<String, Object> call(String modelName, Map<String, Object> body) {
+    protected Map<String, Object> call(String apiKey, String modelName, Map<String, Object> body) {
         return withTimeout(() -> http.post()
                 .uri(URL, modelName)
                 .header("x-goog-api-key", apiKey)

@@ -887,7 +887,9 @@ OPENAI_COMPAT_NAME=OpenRouter
 
 ## 20. 放上網路（Stage 5）：Docker、Render、次數限制
 
-網站放在 [Render](https://render.com) 的免費方案：用 repo 裡的 `Dockerfile` 自動編譯、啟動，不用綁信用卡。
+**線上版：<https://goodog-search.onrender.com>**
+
+網站放在 [Render](https://render.com) 的免費方案（Singapore 機房）：用 repo 裡的 `Dockerfile` 自動編譯、啟動，不用綁信用卡。
 
 ### 免費方案的限制
 
@@ -899,13 +901,15 @@ OPENAI_COMPAT_NAME=OpenRouter
 
 ### 部署步驟
 
-1. 到 <https://render.com> 用 GitHub 帳號登入
-2. **New → Web Service**，選這個 repo，分支選 `main`
-3. Language 選 **Docker**（Render 會自己找到 `Dockerfile`），Instance Type 選 **Free**
-4. **Environment Variables** 填 API key（和自己電腦 `.env` 裡的一樣，**每個人自己填，不要貼到群組**）：
+1. 到 <https://render.com> 登入
+2. **New → Web Service → Public Git Repository**，貼上 `https://github.com/wvv27610-commits/2026DS_Goup17`（repo 是公開的，不用把 GitHub 帳號連到 Render）
+3. 分支 `main`，Language **Docker**（Render 會自己找到 `Dockerfile`），Region **Singapore**，Instance Type **Free**（預設是 $7 的方案，要改）
+4. **Environment Variables** 按 **Add from .env** 貼上自己的 `.env`（**每個人自己填，不要貼到群組**）：
    `SERPAPI_KEY`、`BRAVE_API_KEY`、`TAVILY_API_KEY`、`GEMINI_API_KEY`（沒有的就不填）
-5. 按 **Deploy**：第一次編譯約 5～10 分鐘，完成後網址是 `https://名稱.onrender.com`
-6. 之後 push 到 `main`，Render 會自動重新部署
+5. 按 **Deploy web service**：編譯約 1～2 分鐘，啟動約 20 秒
+6. **更新網站**：用公開網址部署不會自動更新。`main` 有新的 commit 之後，到 Render 的服務頁面按 **Manual Deploy → Deploy latest commit**
+
+實測（2026/12/5）：搜尋「柴犬 掉毛」第一次 11 秒（免費主機 CPU 只有 0.1 顆），同一個查詢之後走快取約 0.1 秒；同一個 IP 一分鐘內第 13 次搜尋回 429「請 35 秒後再試」。
 
 ### 放上網路後多做的事
 
@@ -915,7 +919,30 @@ OPENAI_COMPAT_NAME=OpenRouter
 | `.dockerignore` | `.env`、`target` 等不放進映像檔，**key 不會跟著映像檔外流** |
 | `application-cloud.properties` | 雲端專用設定（`SPRING_PROFILES_ACTIVE=cloud`）：同時下載 16 個、快取調小、每日次數上限 |
 | `util/RateLimiter.java` | 滑動視窗限流：每個 IP 一個 `Deque` 存最近的請求時間，超過視窗的從隊頭拿掉；所有 IP 放在 LRU 的 `LinkedHashMap`，記憶體有上限 |
-| `service/RateLimitService.java` | 每個 IP 每分鐘最多 12 次搜尋、3 次 LLM 比較；全站每天最多 300 次搜尋、50 次 LLM 比較（雲端才限制每日次數）。超過回 429 和 `Retry-After`，畫面顯示「請 N 秒後再試」 |
+| `service/RateLimitService.java` | 每個 IP 每分鐘最多 12 次搜尋、3 次 LLM 比較；全站每天最多 80 次搜尋、30 次 LLM 比較（雲端才限制每日次數）。超過回 429 和 `Retry-After`，畫面顯示「請 N 秒後再試」 |
+| `util/KeyPool.java` | 好幾把 API key 輪流用，額度用完或無效的暫停、換下一把（見下面） |
+
+### 組員的 API 額度合起來用（`util/KeyPool.java`）
+
+每一個 key 的設定都可以放**好幾把**，用逗號隔開，例如 Render 的環境變數：
+
+```
+SERPAPI_KEY=組員A的key,組員B的key,組員C的key,組員D的key
+GEMINI_API_KEY=組員A的key,組員B的key
+```
+
+| 情況 | 程式怎麼做 |
+|---|---|
+| 平常 | **輪流用**（round-robin，環狀的 index `(next + i) % n`）：用量平均分給每一把，也比較不會碰到「每小時 50 次」這種上限 |
+| 某一把額度用完（429，或 SerpApi 回 `run out of searches`） | 這把先暫停 1 小時，**馬上換下一把重送**，使用者不會看到錯誤 |
+| 某一把無效（401、403） | 暫停 6 小時，換下一把 |
+| Gemini 某一把的 3.8 Flash 今天用完 | 只暫停「這把 key 的這個模型」（Gemini 的額度是每個專案、每個模型分開算），先換別人的 key 用 3.8 Flash；大家的 3.8 Flash 都用完了才降級到 Flash-Lite |
+| 只有一把 key | 和以前完全一樣 |
+
+額度加總：SerpApi 免費每把每月 250 次，4 個人就是每月 1000 次、每小時 200 次。Gemini 的額度是照**專案**算的，組員用自己帳號建立的 key 屬於不同專案，所以也能加總。
+
+- key 請組員**私訊**給負責部署的人貼進 Render，不要貼在群組；想收回就到該服務重新產生一把，舊的就失效
+- 只用組員本來就有的帳號，不要為了額度開分身帳號（通常違反服務條款）
 
 **為什麼要限制次數**：網站公開後任何人都能用，SerpApi、Gemini 的額度是我們的。沒有限制的話，一個人一直按、或很多人一起用，額度一下就用完，demo 時就搜不到了。
 
@@ -927,8 +954,8 @@ OPENAI_COMPAT_NAME=OpenRouter
 |---|---|---|
 | `ratelimit.search-per-minute`（`RATE_LIMIT_SEARCH_PER_MINUTE`） | 12 | 每個 IP 每分鐘幾次搜尋（網頁＋圖片） |
 | `ratelimit.llm-per-minute`（`RATE_LIMIT_LLM_PER_MINUTE`） | 3 | 每個 IP 每分鐘幾次 LLM 比較 |
-| `ratelimit.search-per-day`（`RATE_LIMIT_SEARCH_PER_DAY`） | 自己電腦 0、雲端 300 | 全站每天幾次搜尋（0 = 不限制） |
-| `ratelimit.llm-per-day`（`RATE_LIMIT_LLM_PER_DAY`） | 自己電腦 0、雲端 50 | 全站每天幾次 LLM 比較 |
+| `ratelimit.search-per-day`（`RATE_LIMIT_SEARCH_PER_DAY`） | 自己電腦 0、雲端 80 | 全站每天幾次搜尋（0 = 不限制）；有快取的查詢也算一次 |
+| `ratelimit.llm-per-day`（`RATE_LIMIT_LLM_PER_DAY`） | 自己電腦 0、雲端 30 | 全站每天幾次 LLM 比較 |
 
 ### 測試
 
@@ -936,4 +963,6 @@ OPENAI_COMPAT_NAME=OpenRouter
 |---|---|
 | `RateLimiterTest` | 超過次數被擋並算出要等多久、滑動視窗最舊的過期就有空位、被擋的不佔額度、0 = 不限制、IP 太多時丟掉最久沒出現的 |
 | `RateLimitServiceTest` | 每個 IP 分開算、搜尋和 LLM 分開算、全站每日上限大家共用、從 `X-Forwarded-For` 取 IP |
+| `KeyPoolTest` | 逗號／空白分隔、重複的只算一次、輪流的順序、暫停只在那個範圍而且時間到會恢復、額度用完換下一把、和 key 無關的錯誤照原樣丟出、全部用完的訊息 |
+| `MultiKeyLlmTest` | Gemini 輪流用 key、某把用完換下一把（同一個模型，不用降級）、大家都用完才換 Flash-Lite、無效的 key 跳過、全部無效時指向 GEMINI_API_KEY |
 

@@ -58,7 +58,7 @@ class GeminiClientTest {
         }
 
         @Override
-        protected Map<String, Object> call(String modelName, Map<String, Object> body) {
+        protected Map<String, Object> call(String apiKey, String modelName, Map<String, Object> body) {
             calledModels.add(modelName);
             String next = script.isEmpty() ? "ok" : script.remove(0);
             if (next.equals("timeout")) {
