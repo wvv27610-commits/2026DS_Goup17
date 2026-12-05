@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 
 import com.example.dsfinal.crawler.HtmlKeywordExtractor;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
+import com.example.dsfinal.crawler.UrlChecker;
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.language.LanguageRegistry;
 import com.example.dsfinal.llm.LlmAnswer;
@@ -38,6 +39,7 @@ import com.example.dsfinal.util.TtlCache;
  *   1. 用本站搜尋（有快取，剛搜過不會再花 API 額度）取前 10 名
  *   2. 把「複製 LLM 提示詞」同一段提示詞送給 LLM（LlmPromptBuilder），拆出它列的網頁（LlmAnswerParser）
  *   3. 實際下載 LLM 給的每個網址：打不打得開、身份關鍵字密度、有沒有出現查詢詞
+ *      打不開的再用 UrlChecker 查原因：網址不存在（LLM 編的）還是網站擋程式下載
  *   4. 算兩邊的重疊：網址相同幾個、網站（網域）相同幾個
  *
  * LLM 的回答也快取（和搜尋同樣的 search.cache-minutes），重按不會再呼叫 API。
@@ -53,10 +55,11 @@ public class LlmCompareService {
     private final ProfileRegistry profiles;
     private final LanguageRegistry languages;
     private final HtmlKeywordExtractor pages;
+    private final UrlChecker checker;
     private final TtlCache<String, LlmAnswer> answers;
 
     public LlmCompareService(List<LlmClient> llms, SearchService searchService, ProfileRegistry profiles,
-                             LanguageRegistry languages, HtmlKeywordExtractor pages,
+                             LanguageRegistry languages, HtmlKeywordExtractor pages, UrlChecker checker,
                              @Value("${search.cache-size:200}") int cacheSize,
                              @Value("${search.cache-minutes:30}") int cacheMinutes) {
         // 固定順序：Gemini 先（id 照字母排）
@@ -65,6 +68,7 @@ public class LlmCompareService {
         this.profiles = profiles;
         this.languages = languages;
         this.pages = pages;
+        this.checker = checker;
         this.answers = new TtlCache<>(cacheSize, cacheMinutes, TimeUnit.MINUTES);
     }
 
@@ -117,7 +121,7 @@ public class LlmCompareService {
         // 3. 下載 LLM 給的網址（同時下載；計分用的身份和本站搜尋一樣，跟著查詢語言）
         Profile profile = profiles.get(profileId, searchService.queryLanguage(query, uiLanguage).code());
         SearchQuery parsedQuery = SearchQuery.parse(query);
-        List<PageContent> contents = Parallel.map(items, item -> pages.fetch(item.url()));
+        List<UrlChecker.Result> contents = Parallel.map(items, item -> open(item.url()));
 
         // 4. 比較
         Set<String> ourUrls = new HashSet<>();
@@ -131,12 +135,20 @@ public class LlmCompareService {
 
         List<LlmPage> llmPages = new ArrayList<>();
         int reachable = 0;
+        int blocked = 0;
+        int notFound = 0;
         int containsQuery = 0;
         double densitySum = 0;
         for (int i = 0; i < items.size(); i++) {
             LlmItem item = items.get(i);
-            PageContent page = contents.get(i);
-            boolean ok = !page.isEmpty();
+            UrlChecker.Result result = contents.get(i);
+            PageContent page = result.page();
+            boolean ok = result.status() == UrlChecker.Status.OK;
+            if (result.status() == UrlChecker.Status.BLOCKED) {
+                blocked++;
+            } else if (UrlChecker.isWrongUrl(result.status())) {
+                notFound++;
+            }
             double density = 0;
             boolean hasQuery = false;
             if (ok) {
@@ -153,7 +165,7 @@ public class LlmCompareService {
             llmUrls.add(url);
             llmSites.add(site);
             llmPages.add(new LlmPage(item.rank(), item.title(), item.url(), item.reason(), item.unsure(), ok,
-                    ourUrls.contains(url), ourSites.contains(site), round(density), hasQuery));
+                    result.status().code(), result.httpStatus(), ourUrls.contains(url), ourSites.contains(site), round(density), hasQuery));
         }
 
         List<OurPage> ourPages = new ArrayList<>();
@@ -177,11 +189,20 @@ public class LlmCompareService {
         Set<String> sameUrls = new HashSet<>(ourUrls);
         sameUrls.retainAll(llmUrls);
 
-        Metrics metrics = new Metrics(items.size(), reachable, containsQuery, sameUrls.size(), sameSites.size(),
+        Metrics metrics = new Metrics(items.size(), reachable, blocked, notFound, containsQuery, sameUrls.size(), sameSites.size(),
                 reachable == 0 ? 0 : round(densitySum / reachable),
                 ourDensityCount == 0 ? 0 : round(ourDensitySum / ourDensityCount));
         // llm 欄位寫實際回答的模型（可能是備用模型），報告才不會寫錯
         return new LlmCompareResponse(query, answer.label(), prompt, answer.text(), llmPages, ourPages, metrics);
+    }
+
+    /** 先用一般下載（有快取）；打不開再用 UrlChecker 查原因（也給慢的網站多一點時間） */
+    private UrlChecker.Result open(String url) {
+        PageContent page = pages.fetch(url);
+        if (!page.isEmpty() && !page.text().isBlank()) {
+            return new UrlChecker.Result(UrlChecker.Status.OK, 200, page);
+        }
+        return checker.check(url);
     }
 
     /** 網站 = 網域，去掉 www.（例如 https://www.dog.com/a → dog.com）；網址壞掉回傳空字串 */

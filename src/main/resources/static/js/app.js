@@ -533,6 +533,8 @@ function renderLlmCompare(data) {
     sameUrls: m.sameUrls,
     sameSites: m.sameSites,
     reachable: m.llmReachable,
+    blocked: m.llmBlocked,
+    notFound: m.llmNotFound,
     total: m.llmCount,
     containsQuery: m.llmContainsQuery,
     llmDensity: m.llmDensity.toFixed(2),
@@ -544,7 +546,7 @@ function renderLlmCompare(data) {
         <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.title)}</a>
         <div class="llm-url">${escapeHtml(p.url)}</div>
         <div class="llm-tags">
-          ${p.reachable ? `<span class="tag ok">${escapeHtml(t('llmReachable'))}</span>` : `<span class="tag bad">${escapeHtml(t('llmBroken'))}</span>`}
+          ${llmStatusTag(p)}
           ${p.unsure ? `<span class="tag warn">${escapeHtml(t('llmUnsure'))}</span>` : ''}
           ${p.sameUrl ? `<span class="tag same">${escapeHtml(t('llmSameUrl'))}</span>` : (p.sameSite ? `<span class="tag same">${escapeHtml(t('llmSameSite'))}</span>` : '')}
           ${p.reachable ? `<span class="tag">${escapeHtml(t('llmDensityTag', { d: p.keywordDensity.toFixed(1) }))}</span>` : ''}
@@ -574,13 +576,28 @@ function renderLlmCompare(data) {
     <details class="llm-raw"><summary>${escapeHtml(t('llmRawAnswer', { name }))}</summary><pre>${escapeHtml(data.answer)}</pre></details>`;
 }
 
+/** LLM 網址打開的結果：打得開、網站擋程式、網址不存在、逾時… */
+function llmStatusTag(p) {
+  if (p.reachable) return `<span class="tag ok">${escapeHtml(t('llmReachable'))}</span>`;
+  const keys = {
+    'blocked': ['llmBlocked', 'warn'],
+    'not-found': ['llmNotFound', 'bad'],
+    'no-domain': ['llmNoDomain', 'bad'],
+    'timeout': ['llmTimeout', 'bad'],
+    'not-html': ['llmNotHtml', 'warn']
+  };
+  const [key, cls] = keys[p.status] || ['llmBroken', 'bad'];
+  const code = p.httpStatus ? ` (${p.httpStatus})` : '';
+  return `<span class="tag ${cls}" title="${escapeHtml(t(key + 'Hint'))}">${escapeHtml(t(key) + code)}</span>`;
+}
+
 /** 一筆比較 → 一列 Tab 分隔的文字，貼到 Google 試算表或 Excel 就會自動分欄（Stage 6 報告用） */
 function llmCompareRow(data) {
   const m = data.metrics;
   const profile = currentProfile();
   return [
     data.query, profile ? profile.name : '', data.llm,
-    m.sameUrls, m.sameSites, m.llmReachable, m.llmCount, m.llmContainsQuery,
+    m.sameUrls, m.sameSites, m.llmReachable, m.llmBlocked, m.llmNotFound, m.llmCount, m.llmContainsQuery,
     m.llmDensity, m.ourDensity, new Date().toLocaleString()
   ].join('\t');
 }
