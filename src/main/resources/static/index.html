@@ -3,16 +3,29 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Search</title>
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
-  <main>
-    <div class="lang-picker">
-      <button type="button" id="keys-toggle" class="keys-toggle" aria-expanded="false" aria-controls="keys-panel" data-i18n="keysButton">API 金鑰</button>
-      <label for="lang" data-i18n="languageLabel">語言</label>
-      <select id="lang"></select>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <div class="brand-mini" aria-label="Goo狗 Search">
+        <span class="brand-paw" aria-hidden="true">🐾</span>
+        <strong>Goo狗 Search</strong>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="keys-toggle" class="keys-toggle" aria-expanded="false" aria-controls="keys-panel" data-i18n="keysButton">API 金鑰</button>
+        <label class="header-language">
+          <span data-i18n="languageLabel">語言</span>
+          <select id="lang"></select>
+        </label>
+        <button type="button" class="theme-toggle" aria-label="切換主題" title="切換主題">☀️</button>
+        <button type="button" class="avatar-button" aria-label="使用者">🐶</button>
+      </div>
     </div>
+  </header>
+  <main>
     <section id="keys-panel" class="keys-panel" hidden>
       <h2 data-i18n="keysTitle">API 金鑰</h2>
       <p class="keys-note" data-i18n="keysNote">金鑰只存在這個瀏覽器，搜尋時經由本站伺服器轉送給該服務，伺服器不會保存。沒填的用本站的金鑰（有次數限制）；填了某一類（搜尋或 LLM），那一類就只用你自己的。</p>
@@ -36,13 +49,22 @@
         <span id="keys-status" class="compare-note" role="status"></span>
       </div>
     </section>
+    <div class="paw-decoration paw-left" aria-hidden="true">🐾</div>
+    <div class="paw-decoration paw-right" aria-hidden="true">🐾</div>
     <header class="brand">
       <img class="mascot" src="/img/mascot.webp" alt="" width="1531" height="2000">
-      <h1 data-i18n="pageTitle">Goo狗 Search</h1>
+      <div class="brand-copy">
+        <h1 data-i18n="pageTitle">Goo狗 Search</h1>
+        <p data-i18n="pageSubtitle">專屬你的狗的智慧搜尋引擎</p>
+      </div>
     </header>
     <form id="search-form">
       <input type="search" id="q" name="q" data-i18n-placeholder="searchPlaceholder" placeholder="輸入關鍵字…" autocomplete="off" autofocus>
-      <button type="submit" data-i18n="searchButton">搜尋</button>
+      <div class="search-tools" aria-hidden="true">
+        <button type="button" class="tool-button" tabindex="-1" title="語音搜尋">🎙</button>
+        <button type="button" class="tool-button" tabindex="-1" title="圖片搜尋">▣</button>
+      </div>
+      <button type="submit" class="search-submit" data-i18n="searchButton">搜尋</button>
     </form>
     <div class="mode-tabs" id="mode-tabs" role="tablist" data-i18n-aria-label="tabsLabel" aria-label="搜尋類型">
       <button type="button" class="mode-tab active" role="tab" aria-selected="true" data-mode="web" data-i18n="tabWeb">網頁</button>
@@ -50,16 +72,25 @@
     </div>
     <div id="profiles" class="profiles" role="radiogroup" data-i18n-aria-label="profilesLabel" aria-label="搜尋身份"></div>
     <div id="profile-desc" class="profile-desc"></div>
-    <div class="scorer-picker" id="scorer-picker">
-      <label for="scorer" data-i18n="scorerLabel">計分算法</label>
-      <select id="scorer"></select>
-      <span id="scorer-desc" class="scorer-desc"></span>
+    <div class="search-tip">
+      <span aria-hidden="true">💡</span>
+      <span data-i18n="searchTip">根據你的狗的日常：犬種、飲食、健康、訓練</span>
     </div>
-    <div class="scorer-picker search-lang-picker">
-      <label for="search-lang" data-i18n="searchLangLabel">搜尋語言</label>
-      <select id="search-lang"></select>
-      <span id="search-lang-hint" class="scorer-desc"></span>
-    </div>
+    <section class="advanced-settings" aria-labelledby="advanced-title">
+      <h2 id="advanced-title"><span aria-hidden="true">⚙️</span> <span data-i18n="advancedTitle">搜尋設定與進階演算法</span></h2>
+      <div class="advanced-grid">
+        <div class="scorer-picker" id="scorer-picker">
+          <label for="scorer" data-i18n="scorerLabel">計分算法</label>
+          <select id="scorer"></select>
+          <span id="scorer-desc" class="scorer-desc"></span>
+        </div>
+        <div class="scorer-picker search-lang-picker">
+          <label for="search-lang" data-i18n="searchLangLabel">搜尋語言</label>
+          <select id="search-lang"></select>
+          <span id="search-lang-hint" class="scorer-desc"></span>
+        </div>
+      </div>
+    </section>
     <div id="status"></div>
     <div id="related" class="related" hidden></div>
     <div id="compare" class="compare-bar" hidden>
