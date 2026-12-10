@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import com.example.dsfinal.language.Language;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.model.ImageResult;
 
 /**
@@ -41,10 +42,20 @@ public class SerpApiImageProvider {
         return !apiKey.isBlank();
     }
 
+    /** 使用者在網頁上輸入了 SerpApi key 也算 */
+    public boolean isEnabled(ApiKeys keys) {
+        return !keys.or(ApiKeys.SERPAPI, apiKey).isBlank();
+    }
+
     /** 依語言設定 hl 和 gl（設定在 languages.json），和網頁搜尋一樣 */
     public List<ImageResult> search(String query, Language language) {
+        return search(query, language, ApiKeys.NONE);
+    }
+
+    /** 使用者有輸入 key 就用他的 */
+    public List<ImageResult> search(String query, Language language, ApiKeys keys) {
         Map<String, Object> body = http.get()
-                .uri(URL, query, language.googleHl(), language.googleGl(), apiKey)
+                .uri(URL, query, language.googleHl(), language.googleGl(), keys.or(ApiKeys.SERPAPI, apiKey))
                 .retrieve()
                 .body(new ParameterizedTypeReference<Map<String, Object>>() {});
         return parse(body, maxResults);

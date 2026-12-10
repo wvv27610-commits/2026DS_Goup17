@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +32,7 @@ import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.provider.ProviderResponse;
 import com.example.dsfinal.provider.SearchProvider;
 import com.example.dsfinal.scoring.KeywordMatcher;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.util.Parallel;
 import com.example.dsfinal.util.Secrets;
 import com.example.dsfinal.util.TtlCache;
@@ -68,6 +70,8 @@ public class SearchService {
     private final boolean detectQueryLanguage;
     /** 搜尋來源的回傳：key = 來源 + 語言 + 實際查詢（同一個查詢 search.cache-minutes 分鐘內不重新呼叫 API） */
     private final TtlCache<String, ProviderResponse> providerCache;
+    /** 把查詢翻成使用者選的搜尋語言（可能是 null：測試或沒有 LLM 時） */
+    private final QueryTranslator translator;
 
     public SearchService(List<SearchProvider> providers,
                          Map<String, ResultScorer> scorers,
@@ -86,6 +90,32 @@ public class SearchService {
                          @Value("${search.detect-query-language:true}") boolean detectQueryLanguage,
                          @Value("${search.cache-size:200}") int cacheSize,
                          @Value("${search.cache-minutes:30}") int cacheMinutes) {
+        this(providers, scorers, profiles, languages, pageFetcher, linkTrees, scorerName, globalPrefix, globalSuffix,
+                autoDogWords, dogDictionaryProfile, relatedPages, relatedMinPages, relatedLimit, detectQueryLanguage,
+                cacheSize, cacheMinutes, null);
+    }
+
+    /** translator 是 null 時不能翻譯（選了搜尋語言也只會用那個語言的參數搜原文） */
+    @Autowired
+    public SearchService(List<SearchProvider> providers,
+                         Map<String, ResultScorer> scorers,
+                         ProfileRegistry profiles,
+                         LanguageRegistry languages,
+                         HtmlKeywordExtractor pageFetcher,
+                         LinkTreeBuilder linkTrees,
+                         @Value("${search.scorer:my}") String scorerName,
+                         @Value("${search.query-prefix:}") String globalPrefix,
+                         @Value("${search.query-suffix:}") String globalSuffix,
+                         @Value("${search.auto-dog-words:狗,狗狗,犬,dog,dogs}") String autoDogWords,
+                         @Value("${search.dog-dictionary-profile:pet-owner}") String dogDictionaryProfile,
+                         @Value("${search.related.pages:5}") int relatedPages,
+                         @Value("${search.related.min-pages:2}") int relatedMinPages,
+                         @Value("${search.related.limit:8}") int relatedLimit,
+                         @Value("${search.detect-query-language:true}") boolean detectQueryLanguage,
+                         @Value("${search.cache-size:200}") int cacheSize,
+                         @Value("${search.cache-minutes:30}") int cacheMinutes,
+                         QueryTranslator translator) {
+        this.translator = translator;
         this.providers = providers;
         this.profiles = profiles;
         this.languages = languages;
@@ -147,16 +177,29 @@ public class SearchService {
      *                     實際搜尋用的語言看查詢本身（見 queryLanguage），偵測不出來才用這個
      */
     public SearchResponse search(String query, String profileId, String scorerId, String languageCode) {
+        return search(query, profileId, scorerId, languageCode, null, ApiKeys.NONE);
+    }
+
+    /**
+     * @param searchLanguageCode 使用者選的搜尋語言；空的 = 自動（看查詢本身）。
+     *                           和查詢的語言不同時，先用 LLM 把查詢翻成這個語言再搜尋
+     * @param keys               使用者在網頁上輸入的 API key（沒輸入的用伺服器設定的）
+     */
+    public SearchResponse search(String query, String profileId, String scorerId, String languageCode,
+                                 String searchLanguageCode, ApiKeys keys) {
         Language uiLanguage = languages.get(languageCode);
-        Language language = queryLanguage(query, uiLanguage);
-        Profile profile = profiles.get(profileId, language.code());
         String usedScorerId = (scorerId != null && scorers.containsKey(scorerId)) ? scorerId : defaultScorerId;
         ResultScorer scorer = scorers.get(usedScorerId);
 
         if (query == null || query.isBlank()) {
+            Profile profile = profiles.get(profileId, queryLanguage(query, uiLanguage).code());
             return new SearchResponse(List.of(), List.of(), "", usedScorerId, profile.id(), uiLanguage.code());
         }
-        String userQuery = query.trim();
+        List<String> warnings = new ArrayList<>();
+        PreparedQuery prepared = prepare(query, uiLanguage, searchLanguageCode, keys, warnings);
+        Language language = prepared.language();
+        Profile profile = profiles.get(profileId, language.code());
+        String userQuery = prepared.query();
         SearchQuery parsedQuery = SearchQuery.parse(userQuery);
         ScoringContext ctx = new ScoringContext(parsedQuery, profile);
 
@@ -164,9 +207,8 @@ public class SearchService {
         String searchedQuery = buildSearchedQuery(userQuery, profile, language);
 
         // 2 + 3. 所有來源同時搜尋，並合併重複網址
-        List<String> warnings = new ArrayList<>();
         List<String> engineRelated = new ArrayList<>();
-        List<SearchResult> merged = searchAllProviders(searchedQuery, language, warnings, engineRelated);
+        List<SearchResult> merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated);
 
         // 4 + 5. 計分、排序（順便算每筆的字數、關鍵字次數）
         List<SearchResult> results = scoreAndFilter(merged, ctx, scorer);
@@ -179,12 +221,56 @@ public class SearchService {
                 topTexts(results), profile, parsedQuery, autoDogWords, relatedMinPages, relatedLimit);
 
         return new SearchResponse(results, warnings, searchedQuery, usedScorerId, profile.id(), uiLanguage.code(),
-                relatedSearches, relatedKeywords, language.code(), language.label());
+                relatedSearches, relatedKeywords, language.code(), language.label(),
+                prepared.translatedBy() == null ? null : userQuery, prepared.translatedBy());
     }
 
     /** 查詢用的語言：開啟偵測（search.detect-query-language）時看查詢本身，否則用介面語言 */
     Language queryLanguage(String query, Language uiLanguage) {
         return detectQueryLanguage ? languages.detectQueryLanguage(query, uiLanguage) : uiLanguage;
+    }
+
+    /**
+     * 實際要搜尋的查詢和語言。
+     *
+     * @param query        使用者輸入的（選了搜尋語言時可能是翻譯後的）
+     * @param language     搜尋用的語言（搜尋引擎參數、補的「狗」、身份關鍵字都跟著它）
+     * @param translatedBy 翻譯用的 LLM；沒翻譯是 null
+     */
+    public record PreparedQuery(String query, Language language, String translatedBy) {
+    }
+
+    /**
+     * 決定搜尋語言，必要時翻譯查詢：
+     *   - 沒選搜尋語言（自動）：看查詢本身是什麼語言（原本的做法）
+     *   - 選了，而且和查詢的語言一樣：不翻譯，用那個語言搜
+     *   - 選了，和查詢的語言不一樣：用 LLM 翻成那個語言再搜；翻譯失敗就加一則警告，用原文、原本的語言搜
+     */
+    public PreparedQuery prepare(String query, Language uiLanguage, String searchLanguageCode, ApiKeys keys,
+                                 List<String> warnings) {
+        String original = query.trim();
+        Language detected = queryLanguage(original, uiLanguage);
+        Language target = searchLanguageCode == null || searchLanguageCode.isBlank()
+                ? null : languages.find(searchLanguageCode);
+        if (target == null) {
+            return new PreparedQuery(original, detected, null);
+        }
+        // 查詢本身已經是這個語言，或沒有字母可以翻（只有數字、符號）：直接用目標語言搜
+        Language written = languages.detectQueryLanguage(original, target);
+        if (written.code().equals(target.code())) {
+            return new PreparedQuery(original, target, null);
+        }
+        if (translator == null) {
+            warnings.add("沒有翻譯功能，用原文搜尋");
+            return new PreparedQuery(original, detected, null);
+        }
+        try {
+            QueryTranslator.Translation translation = translator.translate(original, written, target, keys);
+            return new PreparedQuery(translation.text(), target, translation.by());
+        } catch (RuntimeException e) {
+            warnings.add(Secrets.mask(e.getMessage()) + "（改用原文搜尋）");
+            return new PreparedQuery(original, detected, null);
+        }
     }
 
 
@@ -223,16 +309,20 @@ public class SearchService {
      * 所有啟用的來源同時搜尋。
      * 單一來源失敗只會加一則警告；全部失敗才丟出例外。
      */
-    private List<SearchResult> searchAllProviders(String searchedQuery, Language language, List<String> warnings,
-                                                  List<String> related) {
-        List<SearchProvider> enabled = providers.stream().filter(SearchProvider::isEnabled).toList();
+    private List<SearchResult> searchAllProviders(String searchedQuery, Language language, ApiKeys keys,
+                                                  List<String> warnings, List<String> related) {
+        ApiKeys k = keys == null ? ApiKeys.NONE : keys;
+        // 使用者輸入了自己的搜尋 key：只用他有 key 的來源（不再花伺服器的額度，見 SearchProvider.hasUserKey）
+        List<SearchProvider> enabled = providers.stream()
+                .filter(p -> k.hasSearchKey() ? p.hasUserKey(k) : p.isEnabled(k)).toList();
         if (enabled.isEmpty()) {
-            throw new IllegalStateException("沒有可用的搜尋來源：請設定 SERPAPI_KEY、BRAVE_API_KEY 或 TAVILY_API_KEY（見 .env.example）");
+            throw new IllegalStateException("沒有可用的搜尋來源：請在網頁的「API 金鑰」輸入 SerpApi、Brave 或 Tavily 的 key"
+                    + "（或在伺服器設定 SERPAPI_KEY、BRAVE_API_KEY、TAVILY_API_KEY，見 .env.example）");
         }
 
         List<CompletableFuture<ProviderResponse>> tasks = new ArrayList<>();
         for (SearchProvider provider : enabled) {
-            tasks.add(CompletableFuture.supplyAsync(() -> searchOne(provider, searchedQuery, language), Parallel.EXECUTOR));
+            tasks.add(CompletableFuture.supplyAsync(() -> searchOne(provider, searchedQuery, language, k), Parallel.EXECUTOR));
         }
 
         Map<String, SearchResult> byUrl = new LinkedHashMap<>();
@@ -255,14 +345,14 @@ public class SearchService {
     }
 
     /** 呼叫一個搜尋來源；快取裡有（search.cache-minutes 分鐘內搜過）就直接用，失敗的不放進快取 */
-    private ProviderResponse searchOne(SearchProvider provider, String query, Language language) {
+    private ProviderResponse searchOne(SearchProvider provider, String query, Language language, ApiKeys keys) {
         String key = provider.name() + "\n" + language.code() + "\n" + query;
         ProviderResponse cached = providerCache.get(key);
         if (cached != null) {
             return cached;
         }
         try {
-            ProviderResponse response = provider.searchWithRelated(query, language);
+            ProviderResponse response = provider.searchWithRelated(query, language, keys);
             providerCache.put(key, response);
             return response;
         } catch (Exception e) {

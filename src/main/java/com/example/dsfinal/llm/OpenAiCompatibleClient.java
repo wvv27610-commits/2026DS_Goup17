@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.util.Json;
 import com.example.dsfinal.util.Secrets;
 
@@ -39,7 +40,9 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
     private final String apiKey;
     private final String baseUrl;
     private final String displayName;
-    private final LlmErrors errors;
+    private LlmErrors errors;
+    /** 使用者給的網址不安全（不是 https、或是內部網路）時的原因；空字串代表沒問題 */
+    private String blockedReason = "";
 
     /** 測試用：沒有備用模型、重試前不等 */
     public OpenAiCompatibleClient(String apiKey, String baseUrl, String model, String displayName) {
@@ -58,12 +61,34 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.baseUrl = baseUrl.trim().replaceAll("/+$", "");
         this.displayName = displayName.isBlank() ? "OpenAI 相容" : displayName.trim();
-        this.errors = new LlmErrors(this.displayName, "OPENAI_COMPAT_API_KEY", ".env 的 OPENAI_COMPAT_MODEL");
+        this.errors = new LlmErrors(this.displayName, ".env 的 OPENAI_COMPAT_API_KEY",".env 的 OPENAI_COMPAT_MODEL");
     }
 
     @Override
     public String id() {
         return "openai-compatible";
+    }
+
+    /**
+     * 使用者在網頁上輸入了 key（可以一起給網址、模型、名稱；沒給的沿用伺服器的設定）。
+     * 使用者給的網址只接受 https 的公開網址，不然伺服器可能被拿來連內部服務。
+     */
+    @Override
+    public LlmClient withKeys(ApiKeys keys) {
+        if (keys == null || !keys.has(ApiKeys.LLM_KEY)) {
+            return this;
+        }
+        String url = keys.or(ApiKeys.LLM_BASE_URL, baseUrl);
+        boolean customModel = keys.has(ApiKeys.LLM_MODEL);
+        OpenAiCompatibleClient client = new OpenAiCompatibleClient(
+                keys.get(ApiKeys.LLM_KEY), url, keys.or(ApiKeys.LLM_MODEL, model),
+                customModel ? "" : fallbackModels(), keys.or(ApiKeys.LLM_NAME, displayName),
+                timeoutSeconds, retryDelayMs);
+        client.errors = new LlmErrors(client.displayName, "網頁上「API 金鑰」裡的 LLM key", "網頁上「API 金鑰」裡的模型名稱");
+        if (keys.has(ApiKeys.LLM_BASE_URL) && !ApiKeys.isSafeBaseUrl(url)) {
+            client.blockedReason = "LLM 網址只接受 https 的公開網址（不能是 localhost 或內部網路）：" + Secrets.mask(url);
+        }
+        return client;
     }
 
     @Override
@@ -103,6 +128,9 @@ public class OpenAiCompatibleClient extends RetryingLlmClient {
      *   - 4xx/5xx：錯誤訊息開頭是狀態碼（和 Spring 一樣），RetryingLlmClient 才知道要不要重試
      */
     protected Map<String, Object> call(Map<String, Object> body) {
+        if (!blockedReason.isEmpty()) {
+            throw new IllegalStateException(blockedReason);   // 開頭沒有狀態碼：不重試，直接顯示原因
+        }
         String json = Json.write(body);
         HttpResponse<String> response = withTimeout(() -> post(URI.create(baseUrl + "/chat/completions"), json, 0));
         if (isRetiredGitHubModels(baseUrl, response.body())) {

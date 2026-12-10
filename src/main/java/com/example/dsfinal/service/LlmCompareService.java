@@ -20,6 +20,7 @@ import com.example.dsfinal.language.LanguageRegistry;
 import com.example.dsfinal.llm.LlmAnswer;
 import com.example.dsfinal.llm.LlmAnswerParser;
 import com.example.dsfinal.llm.LlmClient;
+import com.example.dsfinal.llm.LlmClients;
 import com.example.dsfinal.llm.LlmItem;
 import com.example.dsfinal.model.LlmCompareResponse;
 import com.example.dsfinal.model.LlmCompareResponse.LlmPage;
@@ -31,6 +32,7 @@ import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.scoring.SearchQuery;
 import com.example.dsfinal.util.Parallel;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.util.TtlCache;
 
 /**
@@ -78,22 +80,36 @@ public class LlmCompareService {
 
     /** 有設定 key、可以用的 LLM */
     public List<LlmInfo> available() {
-        return llms.stream().filter(LlmClient::isEnabled)
+        return available(ApiKeys.NONE);
+    }
+
+    /** 可以用的 LLM，包含使用者在網頁上輸入 key 的（排前面，見 LlmClients） */
+    public List<LlmInfo> available(ApiKeys keys) {
+        return LlmClients.resolve(llms, keys).stream()
                 .map(l -> new LlmInfo(l.id(), l.name(), l.shortName())).toList();
     }
 
     public boolean isEnabled() {
-        return !available().isEmpty();
+        return isEnabled(ApiKeys.NONE);
+    }
+
+    public boolean isEnabled(ApiKeys keys) {
+        return !available(keys).isEmpty();
+    }
+
+    LlmClient pick(String llmId) {
+        return pick(llmId, ApiKeys.NONE);
     }
 
     /** 用 id 找 LLM；沒給 id 就用第一個可以用的；找不到或沒設定 key 就丟例外 */
-    LlmClient pick(String llmId) {
-        for (LlmClient l : llms) {
-            if (l.isEnabled() && (llmId == null || llmId.isBlank() || l.id().equalsIgnoreCase(llmId.trim()))) {
+    LlmClient pick(String llmId, ApiKeys keys) {
+        for (LlmClient l : LlmClients.resolve(llms, keys)) {
+            if (llmId == null || llmId.isBlank() || l.id().equalsIgnoreCase(llmId.trim())) {
                 return l;
             }
         }
-        throw new IllegalArgumentException("沒有可以用的 LLM：" + (llmId == null ? "" : llmId) + "（請在 .env 設定 API key）");
+        throw new IllegalArgumentException("沒有可以用的 LLM：" + (llmId == null ? "" : llmId)
+                + "（請在網頁的「API 金鑰」輸入 key，或在 .env 設定）");
     }
 
     /** 用第一個可以用的 LLM 比較 */
@@ -102,9 +118,18 @@ public class LlmCompareService {
     }
 
     public LlmCompareResponse compare(String llmId, String query, String profileId, String scorerId, String languageCode) {
-        LlmClient llm = pick(llmId);
+        return compare(llmId, query, profileId, scorerId, languageCode, null, ApiKeys.NONE);
+    }
+
+    /**
+     * @param searchLanguageCode 使用者選的搜尋語言（和本站搜尋一樣，前 10 名才會相同）
+     * @param keys               使用者在網頁上輸入的 API key
+     */
+    public LlmCompareResponse compare(String llmId, String query, String profileId, String scorerId, String languageCode,
+                                      String searchLanguageCode, ApiKeys keys) {
+        LlmClient llm = pick(llmId, keys);
         // 1. 本站前 10 名
-        SearchResponse ours = searchService.search(query, profileId, scorerId, languageCode);
+        SearchResponse ours = searchService.search(query, profileId, scorerId, languageCode, searchLanguageCode, keys);
         List<SearchResult> ourTop = ours.results().subList(0, Math.min(TOP, ours.results().size()));
 
         // 2. 問 LLM（提示詞用介面語言，和「複製 LLM 提示詞」一樣）

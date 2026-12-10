@@ -10,6 +10,8 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.util.ApiKeys;
+
 /**
  * 呼叫 Google Gemini API（generateContent）。
  *
@@ -23,10 +25,14 @@ public class GeminiClient extends RetryingLlmClient {
     private static final String URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
     /** 備用模型：速度快的 Flash-Lite（主要模型太忙或想太久時用） */
     private static final String DEFAULT_FALLBACKS = "gemini-3.5-flash-lite,gemini-3.1-flash-lite";
-    private static final LlmErrors ERRORS = new LlmErrors("Gemini", "GEMINI_API_KEY", "application.properties 的 gemini.model");
+    private static final LlmErrors ERRORS = new LlmErrors("Gemini", ".env 的 GEMINI_API_KEY", "application.properties 的 gemini.model");
+    /** 使用者在網頁上輸入的 key 出錯時，告訴他檢查網頁上的設定 */
+    private static final LlmErrors USER_KEY_ERRORS =
+            new LlmErrors("Gemini", "網頁上「API 金鑰」裡的 Gemini key", "application.properties 的 gemini.model");
 
     private final RestClient http = RestClient.create();
     private final String apiKey;
+    private LlmErrors errors = ERRORS;
 
     /** 測試用：預設的備用模型、重試前等 2 秒 */
     public GeminiClient(String apiKey, String model, int timeoutSeconds) {
@@ -48,6 +54,17 @@ public class GeminiClient extends RetryingLlmClient {
         return "gemini";
     }
 
+    /** 使用者在網頁上輸入了 Gemini key：模型、備用模型、逾時都沿用伺服器的設定 */
+    @Override
+    public LlmClient withKeys(ApiKeys keys) {
+        if (keys == null || !keys.has(ApiKeys.GEMINI)) {
+            return this;
+        }
+        GeminiClient client = new GeminiClient(keys.get(ApiKeys.GEMINI), model, fallbackModels(), timeoutSeconds, retryDelayMs);
+        client.errors = USER_KEY_ERRORS;
+        return client;
+    }
+
     @Override
     public String shortName() {
         return "Gemini";
@@ -60,7 +77,7 @@ public class GeminiClient extends RetryingLlmClient {
 
     @Override
     protected LlmErrors errors() {
-        return ERRORS;
+        return errors;
     }
 
     @Override

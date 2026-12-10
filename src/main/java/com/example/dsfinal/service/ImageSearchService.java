@@ -1,5 +1,6 @@
 package com.example.dsfinal.service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -13,6 +14,7 @@ import com.example.dsfinal.model.ImageResult;
 import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.provider.SerpApiImageProvider;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.util.TtlCache;
 
 /**
@@ -53,18 +55,35 @@ public class ImageSearchService {
      * @param languageCode 語言代碼；沒給或找不到就用預設語言
      */
     public ImageResponse search(String query, String profileId, String languageCode) {
-        // 和網頁搜尋一樣：查詢是泰文就用泰文搜（見 SearchService.queryLanguage）
-        Language language = searchService.queryLanguage(query, languages.get(languageCode));
+        return search(query, profileId, languageCode, null, ApiKeys.NONE);
+    }
+
+    /** 使用者在網頁上輸入了 SerpApi key 也算 */
+    public boolean isEnabled(ApiKeys keys) {
+        return provider.isEnabled(keys);
+    }
+
+    /**
+     * @param searchLanguageCode 使用者選的搜尋語言（空的 = 自動），和網頁搜尋一樣會先翻譯查詢
+     * @param keys               使用者在網頁上輸入的 API key
+     */
+    public ImageResponse search(String query, String profileId, String languageCode,
+                                String searchLanguageCode, ApiKeys keys) {
+        Language uiLanguage = languages.get(languageCode);
+        if (query == null || query.isBlank()) {
+            Language language = searchService.queryLanguage(query, uiLanguage);
+            return new ImageResponse(List.of(), "", profiles.get(profileId, language.code()).id(), language.code());
+        }
+        // 和網頁搜尋一樣：查詢是泰文就用泰文搜；選了搜尋語言就先翻譯（見 SearchService.prepare）
+        SearchService.PreparedQuery prepared = searchService.prepare(query, uiLanguage, searchLanguageCode, keys, new ArrayList<>());
+        Language language = prepared.language();
         Profile profile = profiles.get(profileId, language.code());
 
-        if (query == null || query.isBlank()) {
-            return new ImageResponse(List.of(), "", profile.id(), language.code());
-        }
-        String searchedQuery = searchService.buildSearchedQuery(query.trim(), profile, language);
+        String searchedQuery = searchService.buildSearchedQuery(prepared.query(), profile, language);
         String key = language.code() + "\n" + searchedQuery;
         List<ImageResult> images = cache.get(key);
         if (images == null) {
-            images = provider.search(searchedQuery, language);
+            images = provider.search(searchedQuery, language, keys);
             cache.put(key, images);
         }
         return new ImageResponse(images, searchedQuery, profile.id(), language.code());

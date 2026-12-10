@@ -22,6 +22,7 @@ import com.example.dsfinal.service.LlmPromptBuilder;
 import com.example.dsfinal.service.RateLimitService;
 import com.example.dsfinal.service.RateLimitService.Kind;
 import com.example.dsfinal.service.RateLimitService.Rejection;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.util.Secrets;
 import com.example.dsfinal.service.SearchService;
 
@@ -53,6 +54,12 @@ import jakarta.servlet.http.HttpServletRequest;
  *
  * 放上網路後（Stage 5）搜尋、圖片、LLM 比較有次數限制（RateLimitService）：太頻繁回傳 429 {"error": "原因"}，
  * 標頭 Retry-After 是要等幾秒。
+ *
+ * 搜尋語言：/api/search、/api/images、/api/llm-compare 可以加 searchLang=語言代碼（/api/languages 的 searchLanguages），
+ * 和查詢的語言不同時，先用 LLM 把查詢翻成那個語言再搜尋（見 SearchService.prepare）。
+ *
+ * 使用者自己的 API key：瀏覽器用 header 帶過來（X-Key-Serpapi、X-Key-Gemini…，見 ApiKeys），
+ * 有帶就用使用者的，沒帶就用伺服器的。用自己搜尋 key 的不受搜尋次數限制，用自己 LLM key 的不受 LLM 次數限制。
  */
 @RestController
 public class SearchController {
@@ -90,12 +97,23 @@ public class SearchController {
                 .body(Map.of("error", rejection.get().message()));
     }
 
-    /** {"default": "zh-TW", "languages": [{"code": "zh-TW", "label": "繁體中文", ...}, ...]} */
+    /** 這次請求帶來的使用者 API key（header） */
+    private static ApiKeys keys(HttpServletRequest request) {
+        return ApiKeys.fromHeaders(request::getHeader);
+    }
+
+    /**
+     * {"default": "zh-TW", "languages": [介面語言…], "searchLanguages": [{"code", "label"}, …]}
+     * searchLanguages 是所有可以搜尋的語言（包含只用來搜尋、沒有介面翻譯的），給「搜尋語言」選單用
+     */
     @GetMapping("/api/languages")
     public Map<String, Object> languages() {
+        List<Map<String, String>> searchLanguages = languages.all().stream()
+                .map(l -> Map.of("code", l.code(), "label", l.label())).toList();
         return Map.of(
                 "default", languages.defaultLanguage().code(),
-                "languages", languages.uiLanguages());
+                "languages", languages.uiLanguages(),
+                "searchLanguages", searchLanguages);
     }
 
     @GetMapping("/api/profiles")
@@ -119,16 +137,22 @@ public class SearchController {
                                     @RequestParam(name = "profile", required = false) String profileId,
                                     @RequestParam(name = "scorer", required = false) String scorerId,
                                     @RequestParam(name = "lang", required = false) String languageCode,
+                                    @RequestParam(name = "searchLang", required = false) String searchLanguageCode,
                                     HttpServletRequest request) {
         if (query.length() > MAX_QUERY_LENGTH) {
             return ResponseEntity.badRequest().body(Map.of("error", "查詢太長（最多 " + MAX_QUERY_LENGTH + " 個字）"));
         }
-        ResponseEntity<?> limited = query.isBlank() ? null : tooManyRequests(Kind.SEARCH, request);
+        ApiKeys keys = keys(request);
+        // 用自己的搜尋 key 就是花自己的額度，不受本站的次數限制
+        // （要翻譯時，LLM 也要是自己的 key 才不限制：不然每次搜尋都花伺服器的 LLM 額度）
+        boolean translating = searchLanguageCode != null && !searchLanguageCode.isBlank();
+        boolean ownQuota = keys.hasSearchKey() && (!translating || keys.hasLlmKey());
+        ResponseEntity<?> limited = query.isBlank() || ownQuota ? null : tooManyRequests(Kind.SEARCH, request);
         if (limited != null) {
             return limited;
         }
         try {
-            return ResponseEntity.ok(searchService.search(query, profileId, scorerId, languageCode));
+            return ResponseEntity.ok(searchService.search(query, profileId, scorerId, languageCode, searchLanguageCode, keys));
         } catch (Exception e) {
             // 連線失敗的訊息裡可能帶著網址（含 api_key），回給瀏覽器前先遮掉
             Map<String, String> error = Map.of("error", Secrets.mask(String.valueOf(e.getMessage())));
@@ -140,20 +164,24 @@ public class SearchController {
     public ResponseEntity<?> images(@RequestParam(name = "q", defaultValue = "") String query,
                                     @RequestParam(name = "profile", required = false) String profileId,
                                     @RequestParam(name = "lang", required = false) String languageCode,
+                                    @RequestParam(name = "searchLang", required = false) String searchLanguageCode,
                                     HttpServletRequest request) {
         if (query.length() > MAX_QUERY_LENGTH) {
             return ResponseEntity.badRequest().body(Map.of("error", "查詢太長（最多 " + MAX_QUERY_LENGTH + " 個字）"));
         }
-        if (!imageSearchService.isEnabled()) {
+        ApiKeys keys = keys(request);
+        if (!imageSearchService.isEnabled(keys)) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("error", "圖片搜尋需要 SERPAPI_KEY（見 .env.example）"));
+                    .body(Map.of("error", "圖片搜尋需要 SerpApi 的 key：請在網頁的「API 金鑰」輸入（或在伺服器設定 SERPAPI_KEY）"));
         }
-        ResponseEntity<?> limited = query.isBlank() ? null : tooManyRequests(Kind.SEARCH, request);
+        boolean translating = searchLanguageCode != null && !searchLanguageCode.isBlank();
+        boolean ownQuota = keys.has(ApiKeys.SERPAPI) && (!translating || keys.hasLlmKey());
+        ResponseEntity<?> limited = query.isBlank() || ownQuota ? null : tooManyRequests(Kind.SEARCH, request);
         if (limited != null) {
             return limited;
         }
         try {
-            return ResponseEntity.ok(imageSearchService.search(query, profileId, languageCode));
+            return ResponseEntity.ok(imageSearchService.search(query, profileId, languageCode, searchLanguageCode, keys));
         } catch (Exception e) {
             // 連線失敗的訊息裡可能帶著網址（含 api_key），回給瀏覽器前先遮掉
             String message = Secrets.mask(String.valueOf(e.getMessage()));
@@ -179,8 +207,9 @@ public class SearchController {
 
     /** 前端用來決定要顯示哪些「和 ○○ 比較」按鈕 */
     @GetMapping("/api/llm-status")
-    public Map<String, Object> llmStatus() {
-        return Map.of("enabled", llmCompareService.isEnabled(), "llms", llmCompareService.available());
+    public Map<String, Object> llmStatus(HttpServletRequest request) {
+        ApiKeys keys = keys(request);
+        return Map.of("enabled", llmCompareService.isEnabled(keys), "llms", llmCompareService.available(keys));
     }
 
     /** Stage 6：自動問 LLM，和本站前 10 名比較（會呼叫 Gemini API，回答會快取） */
@@ -190,20 +219,23 @@ public class SearchController {
                                         @RequestParam(name = "profile", required = false) String profileId,
                                         @RequestParam(name = "scorer", required = false) String scorerId,
                                         @RequestParam(name = "lang", required = false) String languageCode,
+                                        @RequestParam(name = "searchLang", required = false) String searchLanguageCode,
                                         HttpServletRequest request) {
         if (query.isBlank() || query.length() > MAX_QUERY_LENGTH) {
             return ResponseEntity.badRequest().body(Map.of("error", "q 不能是空的，也不能超過 " + MAX_QUERY_LENGTH + " 個字"));
         }
-        if (!llmCompareService.isEnabled()) {
+        ApiKeys keys = keys(request);
+        if (!llmCompareService.isEnabled(keys)) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("error", "需要 LLM 的 API key：GEMINI_API_KEY 或 OPENAI_COMPAT_API_KEY（見 README 第 19 節）"));
+                    .body(Map.of("error", "需要 LLM 的 API key：請在網頁的「API 金鑰」輸入，或在伺服器設定 GEMINI_API_KEY、OPENAI_COMPAT_API_KEY（見 README 第 19 節）"));
         }
-        ResponseEntity<?> limited = tooManyRequests(Kind.LLM, request);
+        ResponseEntity<?> limited = keys.hasLlmKey() ? null : tooManyRequests(Kind.LLM, request);
         if (limited != null) {
             return limited;
         }
         try {
-            return ResponseEntity.ok(llmCompareService.compare(llmId, query, profileId, scorerId, languageCode));
+            return ResponseEntity.ok(llmCompareService.compare(llmId, query, profileId, scorerId, languageCode,
+                    searchLanguageCode, keys));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("error", Secrets.mask(String.valueOf(e.getMessage()))));

@@ -274,6 +274,57 @@ button:hover { filter: brightness(1.08); }
 .lang-picker select:focus { border-color: var(--accent); outline: none; }
 main { position: relative; }
 body:not(.has-results) .lang-picker { position: absolute; top: 16px; right: 16px; margin: 0; }
+
+/* ===== 搜尋語言 ===== */
+.search-lang-picker { margin-top: 6px; }
+
+/* ===== API 金鑰 ===== */
+.keys-toggle {
+  font: inherit;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.keys-toggle:hover, .keys-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.keys-panel {
+  position: relative;
+  z-index: 2;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+  font-size: .85rem;
+}
+body:not(.has-results) .keys-panel { margin-top: 48px; }
+.keys-panel h2 { font-size: 1rem; margin: 0 0 6px; }
+.keys-note { color: var(--muted); margin: 0 0 10px; line-height: 1.5; }
+.keys-panel fieldset { border: none; margin: 0 0 8px; padding: 0; }
+.keys-panel legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.keys-panel label {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.keys-panel input {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  min-width: 0;
+}
+.keys-panel input:focus { border-color: var(--accent); outline: none; }
+.keys-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 520px) {
+  .keys-panel label { grid-template-columns: 1fr; gap: 2px; }
+}
 .profile-chip .untranslated { opacity: .7; font-size: .8em; }
 
 /* ===== 連結樹 ===== */

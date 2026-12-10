@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import com.example.dsfinal.language.Language;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.model.SearchResult;
 
 /**
@@ -47,9 +48,26 @@ public class SerpApiGoogleProvider implements SearchProvider {
         return !apiKey.isBlank();
     }
 
+    /** 使用者在網頁上輸入了 SerpApi key 也算 */
+    @Override
+    public boolean isEnabled(ApiKeys keys) {
+        return !keys.or(ApiKeys.SERPAPI, apiKey).isBlank();
+    }
+
+    @Override
+    public boolean hasUserKey(ApiKeys keys) {
+        return keys.has(ApiKeys.SERPAPI);
+    }
+
     @Override
     public List<SearchResult> search(String query) {
-        return request(query, "zh-tw", "tw").results();
+        return request(query, "zh-tw", "tw", apiKey).results();
+    }
+
+    /** 使用者有輸入 key 就用他的 */
+    @Override
+    public ProviderResponse searchWithRelated(String query, Language language, ApiKeys keys) {
+        return request(query, language.googleHl(), language.googleGl(), keys.or(ApiKeys.SERPAPI, apiKey));
     }
 
     /** 依語言設定 hl（結果語言）和 gl（地區），設定在 languages.json */
@@ -61,12 +79,12 @@ public class SerpApiGoogleProvider implements SearchProvider {
     /** 同一次 API 呼叫，順便取出 related_searches（不會多花額度） */
     @Override
     public ProviderResponse searchWithRelated(String query, Language language) {
-        return request(query, language.googleHl(), language.googleGl());
+        return request(query, language.googleHl(), language.googleGl(), apiKey);
     }
 
-    private ProviderResponse request(String query, String hl, String gl) {
+    private ProviderResponse request(String query, String hl, String gl, String key) {
         Map<String, Object> body = http.get()
-                .uri(URL, query, hl, gl, resultCount, apiKey)
+                .uri(URL, query, hl, gl, resultCount, key)
                 .retrieve()
                 .body(new ParameterizedTypeReference<Map<String, Object>>() {});
         return parse(body, name());

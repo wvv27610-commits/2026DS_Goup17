@@ -9,9 +9,33 @@
 <body>
   <main>
     <div class="lang-picker">
+      <button type="button" id="keys-toggle" class="keys-toggle" aria-expanded="false" aria-controls="keys-panel" data-i18n="keysButton">API 金鑰</button>
       <label for="lang" data-i18n="languageLabel">語言</label>
       <select id="lang"></select>
     </div>
+    <section id="keys-panel" class="keys-panel" hidden>
+      <h2 data-i18n="keysTitle">API 金鑰</h2>
+      <p class="keys-note" data-i18n="keysNote">金鑰只存在這個瀏覽器，搜尋時經由本站伺服器轉送給該服務，伺服器不會保存。沒填的用本站的金鑰（有次數限制）；填了某一類（搜尋或 LLM），那一類就只用你自己的。</p>
+      <fieldset>
+        <legend data-i18n="keysSearchGroup">搜尋</legend>
+        <label><span>SerpApi（Google）</span><input type="password" data-key="serpapi" autocomplete="off" spellcheck="false"></label>
+        <label><span>Brave</span><input type="password" data-key="brave" autocomplete="off" spellcheck="false"></label>
+        <label><span>Tavily</span><input type="password" data-key="tavily" autocomplete="off" spellcheck="false"></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="keysLlmGroup">LLM（翻譯、和 LLM 比較）</legend>
+        <label><span>Gemini</span><input type="password" data-key="gemini" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="keysLlmKey">OpenAI 相容 API key</span><input type="password" data-key="llmKey" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="keysLlmBaseUrl">網址</span><input type="url" data-key="llmBaseUrl" placeholder="https://api.groq.com/openai/v1" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="keysLlmModel">模型</span><input type="text" data-key="llmModel" placeholder="openai/gpt-oss-120b" autocomplete="off" spellcheck="false"></label>
+        <label><span data-i18n="keysLlmName">名稱</span><input type="text" data-key="llmName" placeholder="Groq" autocomplete="off" spellcheck="false"></label>
+      </fieldset>
+      <div class="keys-actions">
+        <button type="button" id="keys-save" class="compare-btn primary" data-i18n="keysSave">儲存</button>
+        <button type="button" id="keys-clear" class="compare-btn" data-i18n="keysClear">清除全部</button>
+        <span id="keys-status" class="compare-note" role="status"></span>
+      </div>
+    </section>
     <header class="brand">
       <img class="mascot" src="/img/mascot.webp" alt="" width="1531" height="2000">
       <h1 data-i18n="pageTitle">Goo狗 Search</h1>
@@ -30,6 +54,11 @@
       <label for="scorer" data-i18n="scorerLabel">計分算法</label>
       <select id="scorer"></select>
       <span id="scorer-desc" class="scorer-desc"></span>
+    </div>
+    <div class="scorer-picker search-lang-picker">
+      <label for="search-lang" data-i18n="searchLangLabel">搜尋語言</label>
+      <select id="search-lang"></select>
+      <span id="search-lang-hint" class="scorer-desc"></span>
     </div>
     <div id="status"></div>
     <div id="related" class="related" hidden></div>

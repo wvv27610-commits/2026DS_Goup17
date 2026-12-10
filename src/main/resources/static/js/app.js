@@ -3,6 +3,19 @@ const MAX_TITLE_LENGTH = 100;
 const MAX_URL_LENGTH = 120;
 const MAX_SNIPPET_LENGTH = 200;
 const LANG_STORAGE_KEY = 'goodog.lang';
+const SEARCH_LANG_STORAGE_KEY = 'goodog.searchLang';
+// 使用者自己的 API key：只存在這個瀏覽器（localStorage），每次請求用 header 帶給後端轉送
+const KEYS_STORAGE_KEY = 'goodog.keys';
+const KEY_HEADERS = {
+  serpapi: 'X-Key-Serpapi',
+  brave: 'X-Key-Brave',
+  tavily: 'X-Key-Tavily',
+  gemini: 'X-Key-Gemini',
+  llmKey: 'X-Key-Llm',
+  llmBaseUrl: 'X-Llm-Base-Url',
+  llmModel: 'X-Llm-Model',
+  llmName: 'X-Llm-Name'
+};
 // Stage 6：複製幾筆結果去和 LLM 比較
 const COMPARE_COUNT = 10;
 
@@ -34,6 +47,13 @@ const compareNoteEl = document.getElementById('compare-note');
 const copyFallbackEl = document.getElementById('copy-fallback');
 const llmButtonsEl = document.getElementById('llm-buttons');
 const llmCompareEl = document.getElementById('llm-compare');
+const searchLangSelect = document.getElementById('search-lang');
+const searchLangHintEl = document.getElementById('search-lang-hint');
+const keysToggleBtn = document.getElementById('keys-toggle');
+const keysPanelEl = document.getElementById('keys-panel');
+const keysSaveBtn = document.getElementById('keys-save');
+const keysClearBtn = document.getElementById('keys-clear');
+const keysStatusEl = document.getElementById('keys-status');
 
 // ===== 狀態 =====
 const params = new URLSearchParams(location.search);
@@ -65,6 +85,11 @@ let lastResults = [];
 // Stage 6 自動比較：後端有設定 key 的 LLM 才顯示按鈕（Gemini、OpenAI 相容 API…）
 let llmStatus = { enabled: false, llms: [] };
 let llmCompareSeq = 0;
+// 搜尋語言：'' = 自動（看輸入的文字）；選了別的語言，後端會先用 LLM 把查詢翻成那個語言
+let searchLanguages = [];
+let currentSearchLang = params.get('searchLang');
+// 使用者輸入的 API key（{serpapi: '...', gemini: '...'}）
+let apiKeys = loadKeys();
 
 // ===== 小工具 =====
 function escapeHtml(value) {
@@ -117,6 +142,7 @@ function updateUrl() {
   if (currentProfileId) next.set('profile', currentProfileId);
   if (currentScorerId) next.set('scorer', currentScorerId);
   if (currentLang) next.set('lang', currentLang);
+  if (currentSearchLang) next.set('searchLang', currentSearchLang);
   if (currentMode === 'images') next.set('mode', 'images');
   history.replaceState(null, '', '?' + next.toString());
 }
@@ -128,11 +154,112 @@ async function loadLanguages() {
     const data = await res.json();
     languages = data.languages;
     defaultLang = data.default;
+    searchLanguages = data.searchLanguages || [];
   } catch {
     languages = [];
+    searchLanguages = [];
   }
   currentLang = pickLanguage();
   renderLanguages();
+  currentSearchLang = pickSearchLanguage();
+}
+
+// ===== 搜尋語言（選了就先用 LLM 翻譯查詢）=====
+/** 網址指定的 → 上次選的 → 自動；不在清單裡的當成自動 */
+function pickSearchLanguage() {
+  let saved = null;
+  try { saved = localStorage.getItem(SEARCH_LANG_STORAGE_KEY); } catch { /* 讀不到就算了 */ }
+  const wanted = currentSearchLang ?? saved ?? '';
+  return searchLanguages.some(l => l.code === wanted) ? wanted : '';
+}
+
+function renderSearchLanguages() {
+  const options = [{ code: '', label: t('searchLangAuto') }].concat(searchLanguages);
+  searchLangSelect.innerHTML = options.map(l => `
+    <option value="${escapeHtml(l.code)}"${l.code === currentSearchLang ? ' selected' : ''}>
+      ${escapeHtml(l.label)}
+    </option>`).join('');
+  renderSearchLangHint();
+}
+
+/** 選了語言但沒有可以翻譯的 LLM：提醒要輸入 LLM 的 key */
+function renderSearchLangHint() {
+  if (!currentSearchLang) {
+    searchLangHintEl.textContent = t('searchLangAutoHint');
+  } else if (!llmStatus.enabled) {
+    searchLangHintEl.textContent = t('searchLangNeedsLlm');
+  } else {
+    const llm = (llmStatus.llms || [])[0];
+    searchLangHintEl.textContent = t('searchLangHint', { name: llm ? llm.shortName : 'LLM' });
+  }
+}
+
+function onSearchLangChange() {
+  currentSearchLang = searchLangSelect.value;
+  try { localStorage.setItem(SEARCH_LANG_STORAGE_KEY, currentSearchLang); } catch { /* 存不了就算了 */ }
+  renderSearchLangHint();
+  updateUrl();
+  searchAgainOrClear();
+}
+
+// ===== 使用者自己的 API key =====
+function loadKeys() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEYS_STORAGE_KEY) || '{}');
+    return saved && typeof saved === 'object' ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 要帶給後端的 header：只帶有填的 */
+function apiHeaders() {
+  const headers = {};
+  for (const [name, header] of Object.entries(KEY_HEADERS)) {
+    const value = String(apiKeys[name] || '').trim();
+    if (value) headers[header] = value;
+  }
+  return headers;
+}
+
+function fillKeyInputs() {
+  keysPanelEl.querySelectorAll('[data-key]').forEach(el => {
+    el.value = apiKeys[el.dataset.key] || '';
+  });
+}
+
+function onKeysToggle() {
+  const open = keysPanelEl.hidden;
+  keysPanelEl.hidden = !open;
+  keysToggleBtn.setAttribute('aria-expanded', String(open));
+  if (open) {
+    fillKeyInputs();
+    keysStatusEl.textContent = '';
+  }
+}
+
+async function saveKeys(next, message) {
+  apiKeys = next;
+  try {
+    if (Object.keys(next).length) localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(next));
+    else localStorage.removeItem(KEYS_STORAGE_KEY);
+  } catch { /* 無痕模式等情況存不了：這次開著的頁面還是有效 */ }
+  fillKeyInputs();
+  keysStatusEl.textContent = message;
+  await loadLlmStatus();   // LLM 按鈕、翻譯提示要跟著 key 變
+}
+
+function onKeysSave() {
+  const next = {};
+  keysPanelEl.querySelectorAll('[data-key]').forEach(el => {
+    const value = el.value.trim();
+    if (value) next[el.dataset.key] = value;
+  });
+  saveKeys(next, t('keysSaved', { count: Object.keys(next).length }));
+}
+
+function onKeysClear() {
+  saveKeys({}, t('keysCleared'));
 }
 
 /** 網址指定的 → 上次選的 → 瀏覽器語言 → 預設語言 */
@@ -194,6 +321,7 @@ function applyStaticTexts() {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   });
   renderLlmButton();
+  renderSearchLanguages();
 }
 
 async function onLanguageChange() {
@@ -348,8 +476,9 @@ async function fetchSearch(q) {
   if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
   if (currentScorerId) url += '&scorer=' + encodeURIComponent(currentScorerId);
   if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
+  if (currentSearchLang) url += '&searchLang=' + encodeURIComponent(currentSearchLang);
 
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: apiHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'HTTP ' + res.status);
@@ -357,12 +486,16 @@ async function fetchSearch(q) {
   return res.json();
 }
 
-function buildStatusText(q, { results, warnings, searchedQuery, language, queryLanguage, queryLanguageLabel }) {
+function buildStatusText(q, { results, warnings, searchedQuery, language, queryLanguage, queryLanguageLabel,
+                              translatedQuery, translatedBy }) {
   let text = results.length
     ? t('found', { count: results.length, q })
     : t('notFound', { q });
-  // 輸入泰文、俄文等：後端偵測到查詢語言，就用那個語言搜尋
-  if (queryLanguage && queryLanguage !== language && queryLanguageLabel) {
+  if (translatedQuery) {
+    // 選了搜尋語言：後端先用 LLM 翻譯查詢
+    text += t('translatedQuery', { label: queryLanguageLabel, query: translatedQuery, name: llmShortName(translatedBy) });
+  } else if (queryLanguage && queryLanguage !== language && queryLanguageLabel) {
+    // 輸入泰文、俄文等：後端偵測到查詢語言，就用那個語言搜尋
     text += t('queryLanguage', { label: queryLanguageLabel });
   }
   if (searchedQuery && searchedQuery !== q) {
@@ -465,12 +598,13 @@ function hideExtras() {
 // ===== Stage 6：和 Gemini 自動比較 =====
 async function loadLlmStatus() {
   try {
-    const res = await fetch('/api/llm-status');
+    const res = await fetch('/api/llm-status', { headers: apiHeaders() });
     if (res.ok) llmStatus = await res.json();
   } catch {
     llmStatus = { enabled: false, llms: [] };
   }
   renderLlmButton();
+  renderSearchLangHint();
 }
 
 /** 一個有設定 key 的 LLM 一個按鈕 */
@@ -508,8 +642,9 @@ async function onCompareLlm(llmId) {
   if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
   if (currentScorerId) url += '&scorer=' + encodeURIComponent(currentScorerId);
   if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
+  if (currentSearchLang) url += '&searchLang=' + encodeURIComponent(currentSearchLang);
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: apiHeaders() });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
     if (seq !== llmCompareSeq) return;
@@ -715,8 +850,9 @@ async function fetchImages(q) {
   let url = '/api/images?q=' + encodeURIComponent(q);
   if (currentProfileId) url += '&profile=' + encodeURIComponent(currentProfileId);
   if (currentLang) url += '&lang=' + encodeURIComponent(currentLang);
+  if (currentSearchLang) url += '&searchLang=' + encodeURIComponent(currentSearchLang);
 
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: apiHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'HTTP ' + res.status);
@@ -902,6 +1038,10 @@ copyResultsBtn.addEventListener('click', onCopyResults);
 llmButtonsEl.addEventListener('click', onLlmButtonClick);
 llmCompareEl.addEventListener('click', onLlmCompareClick);
 document.addEventListener('keydown', onKeydown);
+searchLangSelect.addEventListener('change', onSearchLangChange);
+keysToggleBtn.addEventListener('click', onKeysToggle);
+keysSaveBtn.addEventListener('click', onKeysSave);
+keysClearBtn.addEventListener('click', onKeysClear);
 
 // 先決定語言，再載入介面文字、身份和計分算法；網址有 ?q=xxx 時再自動搜尋
 async function start() {

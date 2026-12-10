@@ -10,7 +10,9 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.language.Language;
 import com.example.dsfinal.model.SearchResult;
+import com.example.dsfinal.util.ApiKeys;
 
 /**
  * 搜尋來源：Tavily Search API（https://tavily.com）。
@@ -46,8 +48,29 @@ public class TavilySearchProvider implements SearchProvider {
         return !apiKey.isBlank();
     }
 
+    /** 使用者在網頁上輸入了 Tavily key 也算 */
+    @Override
+    public boolean isEnabled(ApiKeys keys) {
+        return !keys.or(ApiKeys.TAVILY, apiKey).isBlank();
+    }
+
+    @Override
+    public boolean hasUserKey(ApiKeys keys) {
+        return keys.has(ApiKeys.TAVILY);
+    }
+
+    /** 使用者有輸入 key 就用他的（Tavily 沒有語言參數） */
+    @Override
+    public ProviderResponse searchWithRelated(String query, Language language, ApiKeys keys) {
+        return ProviderResponse.of(search(query, keys.or(ApiKeys.TAVILY, apiKey)));
+    }
+
     @Override
     public List<SearchResult> search(String query) {
+        return search(query, apiKey);
+    }
+
+    private List<SearchResult> search(String query, String key) {
         Map<String, Object> request = Map.of(
                 "query", query,
                 "max_results", resultCount,
@@ -56,7 +79,7 @@ public class TavilySearchProvider implements SearchProvider {
 
         Map<String, Object> body = http.post()
                 .uri(URL)
-                .header("Authorization", "Bearer " + apiKey)
+                .header("Authorization", "Bearer " + key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(request)
                 .retrieve()

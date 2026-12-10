@@ -3,6 +3,7 @@ package com.example.dsfinal.provider;
 import java.util.List;
 
 import com.example.dsfinal.language.Language;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.model.SearchResult;
 
 /**
@@ -43,5 +44,26 @@ public interface SearchProvider {
      */
     default ProviderResponse searchWithRelated(String query, Language language) throws Exception {
         return ProviderResponse.of(search(query, language));
+    }
+
+    /**
+     * 這次請求能不能用：使用者在網頁上輸入了這個來源的 key 也算。
+     * 不支援使用者 key 的來源不用覆寫（看伺服器的設定）。
+     */
+    default boolean isEnabled(ApiKeys keys) {
+        return isEnabled();
+    }
+
+    /**
+     * 使用者有沒有在網頁上輸入這個來源的 key。
+     * 使用者輸入了任何一個搜尋 key 時，只用有使用者 key 的來源（不會再用伺服器的 key）。
+     */
+    default boolean hasUserKey(ApiKeys keys) {
+        return false;
+    }
+
+    /** 用使用者輸入的 key 搜尋（沒輸入就用伺服器的）。不支援使用者 key 的來源不用覆寫 */
+    default ProviderResponse searchWithRelated(String query, Language language, ApiKeys keys) throws Exception {
+        return searchWithRelated(query, language);
     }
 }

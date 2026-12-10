@@ -24,7 +24,7 @@ public abstract class RetryingLlmClient implements LlmClient {
     protected final String model;
     protected final List<String> models;   // 主要模型 + 備用模型
     protected final int timeoutSeconds;
-    private final long retryDelayMs;
+    protected final long retryDelayMs;
 
     protected RetryingLlmClient(String model, String fallbackModels, int timeoutSeconds, long retryDelayMs) {
         this.model = model.trim();
@@ -38,6 +38,11 @@ public abstract class RetryingLlmClient implements LlmClient {
                 models.add(m);
             }
         }
+    }
+
+    /** 備用模型（逗號分隔），建立使用者 key 版本的 client 時沿用 */
+    protected String fallbackModels() {
+        return String.join(",", models.subList(1, models.size()));
     }
 
     /** 用指定的模型送一次請求，回傳回答文字；失敗就丟例外（Spring 的 HTTP 錯誤訊息開頭是狀態碼） */

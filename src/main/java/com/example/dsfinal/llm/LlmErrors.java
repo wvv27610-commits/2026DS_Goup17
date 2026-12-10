@@ -10,7 +10,7 @@ import com.example.dsfinal.util.Secrets;
  * Spring 的錯誤訊息開頭是 HTTP 狀態碼（"503 Service Unavailable: ..."），後面的 JSON 裡有 "message"。
  *
  * @param name       顯示名稱，例如 "Gemini"、"Groq"
- * @param keySetting key 放在 .env 的哪個名稱，例如 "GEMINI_API_KEY"
+ * @param keySetting key 放在哪裡，例如 ".env 的 GEMINI_API_KEY"
  * @param modelSetting 模型名稱的設定，例如 "gemini.model"
  */
 public record LlmErrors(String name, String keySetting, String modelSetting) {
@@ -54,7 +54,7 @@ public record LlmErrors(String name, String keySetting, String modelSetting) {
             return new Failure("找不到這個 " + name + " 模型（404），請檢查 " + modelSetting, false, true);
         }
         if (code == 401 || code == 403) {
-            return new Failure(name + " API key 無效或沒有權限（" + code + "），請檢查 .env 的 " + keySetting, false, false);
+            return new Failure(name + " API key 無效或沒有權限（" + code + "），請檢查 " + keySetting, false, false);
         }
         if (code == 400 || code == 402 || code == 422) {
             return new Failure(name + " 拒絕這個請求（" + code + "）" + (detail.isEmpty() ? "" : "：" + detail), false, false);

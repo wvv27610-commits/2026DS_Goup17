@@ -15,15 +15,27 @@ import java.util.List;
  * @param relatedKeywords 從前幾名結果內文挖出的相關關鍵字（見 RelatedKeywordMiner）
  * @param queryLanguage   查詢實際用的語言代碼（從查詢偵測，例如輸入泰文就是 th；language 是介面語言）
  * @param queryLanguageLabel 查詢語言的名稱（例如 ไทย），前端顯示用
+ * @param translatedQuery 使用者選了搜尋語言、查詢被 LLM 翻譯過時，翻好的查詢；沒翻譯是 null
+ * @param translatedBy    翻譯用的 LLM（例如 "Gemini (gemini-3.8-flash)"）；沒翻譯是 null
  */
 public record SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
                              String scorer, String profile, String language,
                              List<String> relatedSearches, List<RelatedKeyword> relatedKeywords,
-                             String queryLanguage, String queryLanguageLabel) {
+                             String queryLanguage, String queryLanguageLabel,
+                             String translatedQuery, String translatedBy) {
 
     /** 沒有相關搜尋、相關關鍵字時用 */
     public SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
                           String scorer, String profile, String language) {
-        this(results, warnings, searchedQuery, scorer, profile, language, List.of(), List.of(), language, "");
+        this(results, warnings, searchedQuery, scorer, profile, language, List.of(), List.of(), language, "", null, null);
+    }
+
+    /** 沒有翻譯時用 */
+    public SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
+                          String scorer, String profile, String language,
+                          List<String> relatedSearches, List<RelatedKeyword> relatedKeywords,
+                          String queryLanguage, String queryLanguageLabel) {
+        this(results, warnings, searchedQuery, scorer, profile, language, relatedSearches, relatedKeywords,
+                queryLanguage, queryLanguageLabel, null, null);
     }
 }
