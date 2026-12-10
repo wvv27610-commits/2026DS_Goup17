@@ -9,6 +9,8 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.language.Language;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.model.SearchResult;
 
 /**
@@ -46,16 +48,54 @@ public class SerpApiGoogleProvider implements SearchProvider {
         return !apiKey.isBlank();
     }
 
+    /** 使用者在網頁上輸入了 SerpApi key 也算 */
+    @Override
+    public boolean isEnabled(ApiKeys keys) {
+        return !keys.or(ApiKeys.SERPAPI, apiKey).isBlank();
+    }
+
+    @Override
+    public boolean hasUserKey(ApiKeys keys) {
+        return keys.has(ApiKeys.SERPAPI);
+    }
+
     @Override
     public List<SearchResult> search(String query) {
+        return request(query, "zh-tw", "tw", apiKey).results();
+    }
+
+    /** 使用者有輸入 key 就用他的 */
+    @Override
+    public ProviderResponse searchWithRelated(String query, Language language, ApiKeys keys) {
+        return request(query, language.googleHl(), language.googleGl(), keys.or(ApiKeys.SERPAPI, apiKey));
+    }
+
+    /** 依語言設定 hl（結果語言）和 gl（地區），設定在 languages.json */
+    @Override
+    public List<SearchResult> search(String query, Language language) {
+        return searchWithRelated(query, language).results();
+    }
+
+    /** 同一次 API 呼叫，順便取出 related_searches（不會多花額度） */
+    @Override
+    public ProviderResponse searchWithRelated(String query, Language language) {
+        return request(query, language.googleHl(), language.googleGl(), apiKey);
+    }
+
+    private ProviderResponse request(String query, String hl, String gl, String key) {
         Map<String, Object> body = http.get()
-                .uri(URL, query, "zh-tw", "tw", resultCount, apiKey)
+                .uri(URL, query, hl, gl, resultCount, key)
                 .retrieve()
                 .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+        return parse(body, name());
+    }
 
+    /** 把 SerpApi 回傳的 JSON 轉成結果和相關搜尋（拆出來方便測試） */
+    static ProviderResponse parse(Map<String, Object> body, String source) {
         List<SearchResult> results = new ArrayList<>();
+        List<String> related = new ArrayList<>();
         if (body == null) {
-            return results;
+            return new ProviderResponse(results, related);
         }
 
         Object error = body.get("error");
@@ -71,12 +111,25 @@ public class SerpApiGoogleProvider implements SearchProvider {
                             text(item.get("title")),
                             text(item.get("link")),
                             text(item.get("snippet")),
-                            name(),
-                            rank++));
+                            source,
+                            rank++,
+                            text(item.get("thumbnail"))));   // 有些結果 SerpApi 會附縮圖，沒有就是空字串
                 }
             }
         }
-        return results;
+
+        // Google 頁面最下方的「相關搜尋」：[{"query": "...", "link": "..."}, ...]
+        if (body.get("related_searches") instanceof List<?> items) {
+            for (Object o : items) {
+                if (o instanceof Map<?, ?> item) {
+                    String q = text(item.get("query")).trim();
+                    if (!q.isEmpty() && !related.contains(q)) {
+                        related.add(q);
+                    }
+                }
+            }
+        }
+        return new ProviderResponse(results, related);
     }
 
     private static String text(Object value) {

@@ -9,6 +9,8 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.example.dsfinal.language.Language;
+import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.model.SearchResult;
 
 /**
@@ -20,7 +22,7 @@ import com.example.dsfinal.model.SearchResult;
 public class BraveSearchProvider implements SearchProvider {
 
     private static final String URL =
-            "https://api.search.brave.com/res/v1/web/search?q={q}&count={count}&country=tw&search_lang=zh-hant";
+            "https://api.search.brave.com/res/v1/web/search?q={q}&count={count}&country={country}&search_lang={lang}";
 
     private static final int MAX_COUNT = 20;   // Brave 一次最多 20 筆
 
@@ -44,12 +46,39 @@ public class BraveSearchProvider implements SearchProvider {
         return !apiKey.isBlank();
     }
 
+    /** 使用者在網頁上輸入了 Brave key 也算 */
+    @Override
+    public boolean isEnabled(ApiKeys keys) {
+        return !keys.or(ApiKeys.BRAVE, apiKey).isBlank();
+    }
+
+    @Override
+    public boolean hasUserKey(ApiKeys keys) {
+        return keys.has(ApiKeys.BRAVE);
+    }
+
     @Override
     public List<SearchResult> search(String query) {
+        return search(query, "zh-hant", "tw", apiKey);
+    }
+
+    /** 依語言設定 search_lang 和 country，設定在 languages.json */
+    @Override
+    public List<SearchResult> search(String query, Language language) {
+        return search(query, language.braveLang(), language.braveCountry(), apiKey);
+    }
+
+    /** 使用者有輸入 key 就用他的 */
+    @Override
+    public ProviderResponse searchWithRelated(String query, Language language, ApiKeys keys) {
+        return ProviderResponse.of(search(query, language.braveLang(), language.braveCountry(), keys.or(ApiKeys.BRAVE, apiKey)));
+    }
+
+    private List<SearchResult> search(String query, String lang, String country, String key) {
         Map<String, Object> body = http.get()
-                .uri(URL, query, resultCount)
+                .uri(URL, query, resultCount, country, lang)
                 .header("Accept", "application/json")
-                .header("X-Subscription-Token", apiKey)
+                .header("X-Subscription-Token", key)
                 .retrieve()
                 .body(new ParameterizedTypeReference<Map<String, Object>>() {});
 

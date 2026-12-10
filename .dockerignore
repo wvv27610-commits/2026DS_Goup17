@@ -1,0 +1,8 @@
+# 不要放進 Docker 映像檔的東西
+.env
+.git
+.github
+.vscode
+.idea
+target
+*.log

@@ -1,0 +1,123 @@
+{
+  "default": "zh-TW",
+  "languages": [
+    {
+      "code": "zh-TW",
+      "label": "繁體中文",
+      "googleHl": "zh-tw",
+      "googleGl": "tw",
+      "braveLang": "zh-hant",
+      "braveCountry": "tw",
+      "dogWords": ["狗", "狗狗", "犬"]
+    },
+    {
+      "code": "en",
+      "label": "English",
+      "googleHl": "en",
+      "googleGl": "tw",
+      "braveLang": "en",
+      "braveCountry": "tw",
+      "dogWords": ["dog", "dogs", "puppy"]
+    },
+    {
+      "code": "th",
+      "label": "ไทย",
+      "googleHl": "th",
+      "googleGl": "tw",
+      "braveLang": "th",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["สุนัข", "หมา", "น้องหมา", "ลูกสุนัข", "ลูกหมา"]
+    },
+    {
+      "code": "ru",
+      "label": "Русский",
+      "googleHl": "ru",
+      "googleGl": "tw",
+      "braveLang": "ru",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["собака", "собаки", "собак", "собакой", "пёс", "щенок", "щенки"]
+    },
+    {
+      "code": "ja",
+      "label": "日本語",
+      "googleHl": "ja",
+      "googleGl": "tw",
+      "braveLang": "jp",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["犬", "いぬ", "イヌ", "子犬", "ワンちゃん", "わんちゃん"]
+    },
+    {
+      "code": "ko",
+      "label": "한국어",
+      "googleHl": "ko",
+      "googleGl": "tw",
+      "braveLang": "ko",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["강아지", "반려견", "애견"]
+    },
+    {
+      "code": "vi",
+      "label": "Tiếng Việt",
+      "googleHl": "vi",
+      "googleGl": "tw",
+      "braveLang": "vi",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["chó", "cún"]
+    },
+    {
+      "code": "es",
+      "label": "Español",
+      "googleHl": "es",
+      "googleGl": "tw",
+      "braveLang": "es",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["perro", "perros", "cachorro"]
+    },
+    {
+      "code": "fr",
+      "label": "Français",
+      "googleHl": "fr",
+      "googleGl": "tw",
+      "braveLang": "fr",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["chien", "chiens", "chiot"]
+    },
+    {
+      "code": "de",
+      "label": "Deutsch",
+      "googleHl": "de",
+      "googleGl": "tw",
+      "braveLang": "de",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["hund", "hunde", "welpe"]
+    },
+    {
+      "code": "ar",
+      "label": "العربية",
+      "googleHl": "ar",
+      "googleGl": "tw",
+      "braveLang": "ar",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["كلب", "كلاب", "جرو"]
+    },
+    {
+      "code": "hi",
+      "label": "हिन्दी",
+      "googleHl": "hi",
+      "googleGl": "tw",
+      "braveLang": "hi",
+      "braveCountry": "tw",
+      "ui": false,
+      "dogWords": ["कुत्ता", "कुत्ते", "पिल्ला"]
+    }
+  ]
+}
