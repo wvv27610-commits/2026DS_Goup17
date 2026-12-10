@@ -4,6 +4,7 @@ const MAX_URL_LENGTH = 120;
 const MAX_SNIPPET_LENGTH = 200;
 const LANG_STORAGE_KEY = 'goodog.lang';
 const SEARCH_LANG_STORAGE_KEY = 'goodog.searchLang';
+const THEME_STORAGE_KEY = 'goodog.theme';
 // 使用者自己的 API key：只存在這個瀏覽器（localStorage），每次請求用 header 帶給後端轉送
 const KEYS_STORAGE_KEY = 'goodog.keys';
 const KEY_HEADERS = {
@@ -54,6 +55,7 @@ const keysPanelEl = document.getElementById('keys-panel');
 const keysSaveBtn = document.getElementById('keys-save');
 const keysClearBtn = document.getElementById('keys-clear');
 const keysStatusEl = document.getElementById('keys-status');
+const themeToggleBtn = document.querySelector('.theme-toggle');
 
 // ===== 狀態 =====
 const params = new URLSearchParams(location.search);
@@ -92,6 +94,34 @@ let currentSearchLang = params.get('searchLang');
 let apiKeys = loadKeys();
 
 // ===== 小工具 =====
+function getInitialTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch { /* 存不了就使用系統偏好 */ }
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.body.classList.toggle('dark-mode', dark);
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  if (themeToggleBtn) {
+    themeToggleBtn.textContent = dark ? '🌙' : '☀️';
+    themeToggleBtn.setAttribute('aria-label', dark ? '切換為淺色模式' : '切換為深色模式');
+    themeToggleBtn.setAttribute('title', dark ? '淺色模式' : '深色模式');
+  }
+}
+
+function onThemeToggle() {
+  const dark = !document.body.classList.contains('dark-mode');
+  const theme = dark ? 'dark' : 'light';
+  applyTheme(theme);
+  try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* 私密瀏覽模式可能無法保存 */ }
+}
+
+applyTheme(getInitialTheme());
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -1042,6 +1072,7 @@ searchLangSelect.addEventListener('change', onSearchLangChange);
 keysToggleBtn.addEventListener('click', onKeysToggle);
 keysSaveBtn.addEventListener('click', onKeysSave);
 keysClearBtn.addEventListener('click', onKeysClear);
+themeToggleBtn?.addEventListener('click', onThemeToggle);
 
 // 先決定語言，再載入介面文字、身份和計分算法；網址有 ?q=xxx 時再自動搜尋
 async function start() {
