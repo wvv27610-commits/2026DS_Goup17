@@ -38,6 +38,15 @@ public final class QueryExpander {
      * @return 身份前綴 + 調整後的使用者輸入 + 調整後的身份附加字（全域前後綴由 SearchService 再加）
      */
     public static String expand(String userQuery, Profile profile, Set<String> genericWords, Set<String> dogWords) {
+        return expand(userQuery, profile, genericWords, dogWords, true);
+    }
+
+    /**
+     * @param quote 沒有狗字時要不要幫查詢詞加引號。加了引號 Google 有時反而 0 筆
+     *              （例如「"壁蝨" "預防" 狗 飼養」），SearchService 會改用 false 再搜一次
+     */
+    public static String expand(String userQuery, Profile profile, Set<String> genericWords, Set<String> dogWords,
+                                boolean quote) {
         SearchQuery parsed = SearchQuery.parse(userQuery);
         List<String> suffix = new ArrayList<>(List.of(profile.querySuffix().trim().split("\\s+")));
         suffix.removeIf(String::isBlank);
@@ -46,7 +55,9 @@ public final class QueryExpander {
         if (hasDogKeyword(userQuery, dogWords, profile.stopwords())) {
             suffix.removeIf(token -> isGeneric(token, genericWords));
         } else {
-            query = quoteSimpleTerms(parsed, query);
+            if (quote) {
+                query = quoteSimpleTerms(parsed, query);
+            }
             String topic = preciseTopic(parsed, profile);
             if (topic != null) {
                 replaceGeneric(suffix, genericWords, topic);

@@ -195,4 +195,46 @@ class SearchFlowTest {
         assertEquals(11, again.results().size());
         assertTrue(millis < 500, "第二次搜尋花了 " + millis + "ms");
     }
+
+    /** 查詢有引號就回 0 筆的搜尋來源（模擬 Google 對「"壁蝨" "預防" 狗 飼養」回 0 筆） */
+    private static class QuoteSensitiveProvider extends FakeProvider {
+        QuoteSensitiveProvider() {
+            super("google", List.of("site0", "site1"), List.of());
+        }
+
+        @Override
+        public ProviderResponse searchWithRelated(String query, Language language) {
+            ProviderResponse response = super.searchWithRelated(query, language);
+            return query.contains("\"") ? new ProviderResponse(List.of(), List.of()) : response;
+        }
+    }
+
+    private SearchService serviceWith(SearchProvider provider) throws Exception {
+        LanguageRegistry languages = new LanguageRegistry();
+        ProfileRegistry profiles = new ProfileRegistry(languages);
+        LinkTreeBuilder trees = new LinkTreeBuilder(web, 2, 30, 3, 256);
+        MyScorer my = new MyScorer(web, trees, 200, 3, 2, -3, 0.5);
+        return new SearchService(List.of(provider), Map.of("my", my), profiles, languages,
+                web, trees, "my", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
+    }
+
+    @Test
+    void retriesWithoutQuotesWhenQuotedQueryFindsNothing() throws Exception {
+        QuoteSensitiveProvider provider = new QuoteSensitiveProvider();
+        // 「飼料 疫苗」沒有狗字 → 先搜「"飼料" "疫苗" 狗 飼養」→ 0 筆 → 拿掉引號再搜
+        SearchResponse response = serviceWith(provider).search("飼料 疫苗", "pet-owner", "my", "zh-TW");
+
+        assertEquals(2, provider.calls.get());
+        assertEquals("飼料 疫苗 狗 飼養", response.searchedQuery());
+        assertEquals(2, response.results().size());
+    }
+
+    @Test
+    void doesNotRetryWhenQuotedQueryHasResults() throws Exception {
+        FakeProvider provider = new FakeProvider("google", List.of("site0"), List.of());
+        SearchResponse response = serviceWith(provider).search("飼料 疫苗", "pet-owner", "my", "zh-TW");
+
+        assertEquals(1, provider.calls.get());
+        assertEquals("\"飼料\" \"疫苗\" 狗 飼養", response.searchedQuery());
+    }
 }

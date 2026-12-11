@@ -213,6 +213,17 @@ public class SearchService {
         List<String> engineRelated = new ArrayList<>();
         List<SearchResult> merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated);
 
+        // 自動加的引號讓搜尋引擎 0 筆（例如「"壁蝨" "預防" 狗 飼養」，不加引號有 8 筆）→ 拿掉引號再搜一次。
+        // 有來源失敗時不重試（重試也會失敗，只會多用一次額度）。
+        if (merged.isEmpty() && warnings.isEmpty()) {
+            String unquoted = buildSearchedQuery(userQuery, profile, language, false);
+            if (!unquoted.equals(searchedQuery)) {
+                searchedQuery = unquoted;
+                engineRelated.clear();
+                merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated);
+            }
+        }
+
         // 4 + 5. 計分、排序（順便算每筆的字數、關鍵字次數）；被排除的記下原因給使用者看
         List<ExcludedResult> excluded = new ArrayList<>();
         List<SearchResult> results = scoreAndFilter(merged, ctx, scorer, excluded);
@@ -283,7 +294,12 @@ public class SearchService {
 
     /** 全域前綴 + （身份前綴 + 使用者輸入 + 身份後綴，經 QueryExpander 調整）+ 全域後綴（空的部分略過） */
     String buildSearchedQuery(String userQuery, Profile profile, Language language) {
-        String expanded = QueryExpander.expand(userQuery, profile, autoDogWords, dogWords(language));
+        return buildSearchedQuery(userQuery, profile, language, true);
+    }
+
+    /** quote = false：不幫查詢詞加引號（加了引號 0 筆時重試用） */
+    String buildSearchedQuery(String userQuery, Profile profile, Language language, boolean quote) {
+        String expanded = QueryExpander.expand(userQuery, profile, autoDogWords, dogWords(language), quote);
         List<String> parts = new ArrayList<>();
         for (String part : List.of(globalPrefix, expanded, globalSuffix)) {
             if (!part.isBlank()) {

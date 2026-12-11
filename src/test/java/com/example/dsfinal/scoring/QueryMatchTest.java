@@ -117,4 +117,14 @@ class QueryMatchTest {
         // 泰文：วิธีเลี้ยงสุนัขอย่างไร（怎麼養狗）不算 อย่างไร
         assertTrue(SearchQuery.groupIn(List.of("เลี้ยงสุนัขอย่างไร"), "คู่มือการเลี้ยงสุนัขสำหรับมือใหม่"));
     }
+
+    @Test
+    void taiwanAndMainlandBreedNamesMatch() {
+        // 實測被誤刪的：查「馬爾濟斯」，簡體網頁寫「马尔济斯」
+        assertTrue(SearchQuery.groupIn(List.of("馬爾濟斯"), "马尔济斯的美容"));
+        assertTrue(SearchQuery.groupIn(List.of("米格魯"), "比格犬掉毛嚴重嗎"));
+        assertTrue(SearchQuery.groupIn(List.of("預防"), "狗狗壁蝨防治方法"));
+        // 台灣犬是品種，米克斯是混種：不互相代替
+        assertFalse(SearchQuery.groupIn(List.of("台灣犬"), "米克斯領養"));
+    }
 }
