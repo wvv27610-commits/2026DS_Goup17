@@ -41,6 +41,9 @@ import com.example.dsfinal.model.SearchResult;
  * 排除結果的規則（accept）：
  *   - Exact：內文沒有完整詞組
  *   - 查詢詞必須出現：每個查詢詞（OR 群組至少一個詞）都要出現在標題或內文；自動補上的「狗」不算
+ *     「出現」包含同義詞、中文／泰文整句的涵蓋率（見 SearchQuery.groupIn）
+ *   - 下載不到內文的網頁（網站擋程式、逾時）不排除：只有 Google 的短摘要可以判斷，容易誤刪；
+ *     Google 本來就是用這個查詢找到它的，交給計分（內容少，分數自然比較低）
  *
  * 參數在 application.properties 的 scoring.* 調整。
  */
@@ -92,10 +95,14 @@ public class MyScorer implements ResultScorer {
      * 排除結果：
      *   - Exact：標題、摘要、內文都沒有完整詞組
      *   - 查詢詞必須出現：任一個查詢詞（OR 群組內的詞都沒有）沒出現在標題或內文
+     * 下載不到內文的網頁不排除（只有短摘要，容易誤刪）。
      * 查詢詞只來自使用者輸入，自動補上的「狗」和身份附加字不受此限。
      */
     @Override
     public boolean accept(ScoringContext ctx, SearchResult r) {
+        if (extractor.fetch(r.url()).text().isEmpty()) {
+            return true;   // 讀不到內文：不因為摘要太短就排除（網頁已經在快取裡，不會再下載）
+        }
         String body = bodyText(r);
         String allText = lower(r.title() + " " + r.snippet() + " " + body);
         for (String phrase : ctx.query().exact()) {

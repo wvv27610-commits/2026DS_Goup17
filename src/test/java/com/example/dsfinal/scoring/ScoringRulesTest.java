@@ -63,6 +63,23 @@ class ScoringRulesTest {
     }
 
     @Test
+    void pagesThatCouldNotBeDownloadedAreKept() {
+        // 網站擋程式、逾時：只有 Google 的短摘要，摘要沒提到「洗澡」也不排除（交給計分）
+        MyScorer s = scorer(Map.of("ok", "柴犬的個性"));
+        ScoringContext c = ctx("柴犬 洗澡");
+        assertTrue(s.accept(c, result("blocked", "柴犬")));
+        assertFalse(s.accept(c, result("ok", "柴犬")));                // 讀得到內文：照規則排除
+    }
+
+    @Test
+    void chineseQueryWithoutSpacesKeepsRelevantPages() {
+        MyScorer s = scorer(Map.of("a", "教你幫柴犬洗澡，不怕水的小技巧", "b", "柴犬的歷史"));
+        ScoringContext c = ctx("柴犬怎麼洗澡");
+        assertTrue(s.accept(c, result("a", "")));
+        assertFalse(s.accept(c, result("b", "")));
+    }
+
+    @Test
     void orGroupNeedsOnlyOneWord() {
         MyScorer s = scorer(Map.of("a", "柯基很可愛", "b", "博美很可愛"));
         ScoringContext c = ctx("柴犬 OR 柯基");
