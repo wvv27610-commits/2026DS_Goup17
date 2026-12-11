@@ -155,6 +155,9 @@ class SearchFlowTest {
 
         // 合併重複網址：site0（有沒有 www 都算同一個）、site1 → 共 11 個網站
         assertEquals(11, response.results().size());
+        // 搜尋引擎給的都沒被排除：候選數 = 結果數，排除清單是空的
+        assertEquals(11, response.candidates());
+        assertTrue(response.excluded().isEmpty(), response.excluded().toString());
         SearchResult site0 = response.results().stream().filter(r -> r.url().contains("site0.")).findFirst().orElseThrow();
         assertEquals(List.of("google", "brave"), site0.sources());
 

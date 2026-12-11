@@ -2,7 +2,7 @@ import { apiGet, fetchJson } from './api.js';
 import { initKeys } from './keys.js';
 import { closeLightbox, initLightbox, openLightbox, renderImageTile } from './lightbox.js';
 import { hideLlmCompare, initLlmCompare, loadLlmStatus, renderLlmButton, showCompare } from './llm-compare.js';
-import { buildStatusText, renderRelated, renderResult } from './render-results.js';
+import { buildStatusText, renderExcluded, renderRelated, renderResult } from './render-results.js';
 import {
   LANG_STORAGE_KEY,
   SEARCH_LANG_STORAGE_KEY,
@@ -297,7 +297,8 @@ async function doSearch(q) {
     });
     if (seq !== state.searchSeq) return;
     statusEl.textContent = buildStatusText(q, data);
-    resultsEl.innerHTML = data.results.map(renderResult).join('');
+    resultsEl.innerHTML = data.results.map(renderResult).join('')
+      + renderExcluded(data.excluded, data.candidates);
     state.lastQuery = q;
     state.lastResults = data.results;
     renderRelated(relatedEl, q, data);

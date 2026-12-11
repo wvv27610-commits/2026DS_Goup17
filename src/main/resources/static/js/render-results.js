@@ -30,6 +30,29 @@ export function buildStatusText(q, {
   return text;
 }
 
+/** 被計分算法排除的結果：收合在結果最下面，標出原本名次和缺了哪個詞 */
+export function renderExcluded(excluded = [], candidates = 0) {
+  if (!excluded.length) return '';
+  const items = excluded.map(e => {
+    const url = safeUrl(e.url);
+    const title = escapeHtml(truncateText(e.title || e.url, MAX_TITLE_LENGTH));
+    const words = (e.words || []).map(w => `「${escapeHtml(w)}」`).join(t('excludedOr'));
+    const reason = e.reason === 'missing-term' ? t('excludedMissingTerm', { words })
+      : e.reason === 'missing-phrase' ? t('excludedMissingPhrase', { words })
+      : escapeHtml(t('excludedOther'));
+    const link = url
+      ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${title}</a>`
+      : title;
+    return `<li><span class="excluded-rank">#${Number(e.rank) || '?'}</span> ${link}
+      <span class="excluded-reason">${reason}</span></li>`;
+  }).join('');
+  return `
+    <details class="excluded">
+      <summary>${escapeHtml(t('excludedSummary', { count: excluded.length, total: candidates }))}</summary>
+      <ul>${items}</ul>
+    </details>`;
+}
+
 export function renderResult(r) {
   // 搜尋來源（SerpApi）有附縮圖才顯示，不會另外去抓
   const thumb = safeUrl(r.thumbnail, { allowData: true });

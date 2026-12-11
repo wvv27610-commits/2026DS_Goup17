@@ -102,6 +102,19 @@ button:hover { filter: brightness(1.08); }
 .result .stats { color: var(--muted); font-size: .8rem; margin-top: 2px; }
 
 /* ===== Stage 4：相關搜尋、相關關鍵字 ===== */
+.excluded {
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 10px 18px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  opacity: .85;
+}
+.excluded summary { cursor: pointer; }
+.excluded ul { margin: 8px 0 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.excluded li { overflow-wrap: anywhere; }
+.excluded-rank { display: inline-block; min-width: 2.4em; opacity: .7; }
+.excluded-reason { display: block; padding-left: 2.4em; opacity: .75; }
 .related { margin: 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }
 .related[hidden] { display: none; }
 .related-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -625,6 +638,7 @@ body.dark-mode .lightbox-actions a { color: #90b5ff; border-color: #78a7ff; }
 body.dark-mode .image-tile,
 body.dark-mode .related-chip,
 body.dark-mode .result { background: var(--card); border-color: var(--border); }
+body.dark-mode .excluded { background: var(--card); border-color: var(--border); }
 body.dark-mode .paw-decoration { opacity: .28; }
 
 /* ===== Reference-style Goo狗首頁 ===== */

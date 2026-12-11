@@ -100,23 +100,29 @@ public class MyScorer implements ResultScorer {
      */
     @Override
     public boolean accept(ScoringContext ctx, SearchResult r) {
+        return rejectReason(ctx, r) == null;
+    }
+
+    /** 排除的原因（給使用者看）；不排除回傳 null */
+    @Override
+    public Rejection rejectReason(ScoringContext ctx, SearchResult r) {
         if (extractor.fetch(r.url()).text().isEmpty()) {
-            return true;   // 讀不到內文：不因為摘要太短就排除（網頁已經在快取裡，不會再下載）
+            return null;   // 讀不到內文：不因為摘要太短就排除（網頁已經在快取裡，不會再下載）
         }
         String body = bodyText(r);
         String allText = lower(r.title() + " " + r.snippet() + " " + body);
         for (String phrase : ctx.query().exact()) {
             if (!allText.contains(lower(phrase))) {
-                return false;
+                return Rejection.missingPhrase(phrase);
             }
         }
         String titleAndBody = r.title() + " " + body;
-        for (List<String> term : ctx.query().groups()) {
+        for (List<String> term : ctx.query().requiredGroups()) {   // 單獨打的「怎麼」「如何」不必出現
             if (!SearchQuery.groupIn(term, titleAndBody)) {
-                return false;
+                return Rejection.missingTerm(term);
             }
         }
-        return true;
+        return null;
     }
 
     @Override

@@ -47,9 +47,12 @@ class QueryMatchTest {
 
     @Test
     void coverageCountsCharactersCoveredByBigrams() {
-        assertEquals(4.0 / 6, SearchQuery.coverage("柴犬怎麼洗澡", "幫柴犬洗澡"), 1e-9);
-        assertEquals(1.0, SearchQuery.coverage("柴犬怎麼洗澡", "柴犬怎麼洗澡才不會怕水"), 1e-9);
-        assertEquals(0.0, SearchQuery.coverage("柴犬怎麼洗澡", "貓咪的日常"), 1e-9);
+        // 柴犬洗澡用品：柴犬、犬洗、洗澡、澡用、用品；網頁有「柴犬」「洗澡」→ 柴犬洗澡 4／6
+        assertEquals(4.0 / 6, SearchQuery.coverage("柴犬洗澡用品", "幫柴犬洗澡"), 1e-9);
+        assertEquals(1.0, SearchQuery.coverage("柴犬洗澡用品", "柴犬洗澡用品推薦"), 1e-9);
+        assertEquals(0.0, SearchQuery.coverage("柴犬洗澡用品", "貓咪的日常"), 1e-9);
+        // 「怎麼」是疑問詞，不算：柴犬洗澡 4 個字都涵蓋
+        assertEquals(1.0, SearchQuery.coverage("柴犬怎麼洗澡", "幫柴犬洗澡"), 1e-9);
     }
 
     // ===== 泰文 =====
@@ -94,5 +97,24 @@ class QueryMatchTest {
         assertFalse(SearchQuery.isUnspacedPhrase("shedding"));
         assertFalse(SearchQuery.isUnspacedPhrase("كلب"));              // 阿拉伯文有空白，不用涵蓋率
         assertTrue(SearchQuery.isUnspacedPhrase("柴犬怎麼洗澡"));
+    }
+
+    @Test
+    void questionWordsTypedSeparatelyAreNotRequired() {
+        SearchQuery q = SearchQuery.parse("柴犬 怎麼 洗澡");
+        assertEquals(List.of(List.of("柴犬"), List.of("洗澡")), q.requiredGroups());
+        // 只打疑問詞：沒有必須出現的詞
+        assertTrue(SearchQuery.parse("如何").requiredGroups().isEmpty());
+        // OR 群組裡有實詞就還是要出現
+        assertEquals(1, SearchQuery.parse("怎麼 OR 柴犬").requiredGroups().size());
+    }
+
+    @Test
+    void questionWordsInsideASentenceDoNotCountTowardCoverage() {
+        // 「柴犬為什麼會掉毛」：不算「為什麼」→ 柴犬會掉毛 5 個字，網頁有 柴犬、掉毛 → 4／5
+        assertEquals(0.8, SearchQuery.coverage("柴犬為什麼會掉毛", "柴犬換季掉毛很正常"), 1e-9);
+        assertTrue(SearchQuery.groupIn(List.of("柴犬為什麼會掉毛"), "柴犬換季掉毛很正常"));
+        // 泰文：วิธีเลี้ยงสุนัขอย่างไร（怎麼養狗）不算 อย่างไร
+        assertTrue(SearchQuery.groupIn(List.of("เลี้ยงสุนัขอย่างไร"), "คู่มือการเลี้ยงสุนัขสำหรับมือใหม่"));
     }
 }

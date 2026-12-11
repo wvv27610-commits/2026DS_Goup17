@@ -17,17 +17,21 @@ import java.util.List;
  * @param queryLanguageLabel 查詢語言的名稱（例如 ไทย），前端顯示用
  * @param translatedQuery 使用者選了搜尋語言、查詢被 LLM 翻譯過時，翻好的查詢；沒翻譯是 null
  * @param translatedBy    翻譯用的 LLM（例如 "Gemini (gemini-3.8-flash)"）；沒翻譯是 null
+ * @param candidates      搜尋引擎一共給了幾筆（合併重複網址後、計分排除之前）
+ * @param excluded        被計分算法排除的結果和原因（查詢詞沒出現等）
  */
 public record SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
                              String scorer, String profile, String language,
                              List<String> relatedSearches, List<RelatedKeyword> relatedKeywords,
                              String queryLanguage, String queryLanguageLabel,
-                             String translatedQuery, String translatedBy) {
+                             String translatedQuery, String translatedBy,
+                             int candidates, List<ExcludedResult> excluded) {
 
     /** 沒有相關搜尋、相關關鍵字時用 */
     public SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
                           String scorer, String profile, String language) {
-        this(results, warnings, searchedQuery, scorer, profile, language, List.of(), List.of(), language, "", null, null);
+        this(results, warnings, searchedQuery, scorer, profile, language, List.of(), List.of(), language, "", null, null,
+                results.size(), List.of());
     }
 
     /** 沒有翻譯時用 */
@@ -36,6 +40,6 @@ public record SearchResponse(List<SearchResult> results, List<String> warnings, 
                           List<String> relatedSearches, List<RelatedKeyword> relatedKeywords,
                           String queryLanguage, String queryLanguageLabel) {
         this(results, warnings, searchedQuery, scorer, profile, language, relatedSearches, relatedKeywords,
-                queryLanguage, queryLanguageLabel, null, null);
+                queryLanguage, queryLanguageLabel, null, null, results.size(), List.of());
     }
 }

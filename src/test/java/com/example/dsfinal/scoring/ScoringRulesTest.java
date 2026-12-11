@@ -80,6 +80,16 @@ class ScoringRulesTest {
     }
 
     @Test
+    void rejectReasonSaysWhichWordIsMissing() {
+        MyScorer s = scorer(Map.of("b", "柴犬的飼養方法"));
+        assertEquals(Rejection.missingTerm(List.of("貓咪")), s.rejectReason(ctx("柴犬 貓咪"), result("b", "")));
+        assertEquals(Rejection.missingTerm(List.of("貓咪", "兔子")),
+                s.rejectReason(ctx("柴犬 貓咪 OR 兔子"), result("b", "")));
+        assertEquals(Rejection.missingPhrase("柴犬洗澡"), s.rejectReason(ctx("\"柴犬洗澡\""), result("b", "")));
+        assertEquals(null, s.rejectReason(ctx("柴犬"), result("b", "")));
+    }
+
+    @Test
     void orGroupNeedsOnlyOneWord() {
         MyScorer s = scorer(Map.of("a", "柯基很可愛", "b", "博美很可愛"));
         ScoringContext c = ctx("柴犬 OR 柯基");

@@ -21,6 +21,11 @@ public interface ResultScorer {
         return true;
     }
 
+    /** 被排除的原因；沒被排除回傳 null。預設只知道「不符合條件」，計分算法可以覆寫成更清楚的原因 */
+    default Rejection rejectReason(ScoringContext ctx, SearchResult result) {
+        return accept(ctx, result) ? null : Rejection.other();
+    }
+
     /** 前端選單上顯示的名字。預設用 class 名稱。 */
     default String displayName() {
         return getClass().getSimpleName();
