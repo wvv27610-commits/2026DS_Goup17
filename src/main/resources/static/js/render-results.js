@@ -1,0 +1,147 @@
+import {
+  MAX_KEYWORDS_SHOWN,
+  MAX_LINK_TEXT_LENGTH,
+  MAX_SNIPPET_LENGTH,
+  MAX_TITLE_LENGTH,
+  MAX_URL_LENGTH
+} from './state.js';
+import { escapeHtml, llmShortName, safeUrl, t, truncateText } from './utils.js';
+
+export function buildStatusText(q, {
+  results, warnings, searchedQuery, language, queryLanguage, queryLanguageLabel,
+  translatedQuery, translatedBy
+}) {
+  let text = results.length
+    ? t('found', { count: results.length, q })
+    : t('notFound', { q });
+  if (translatedQuery) {
+    // 選了搜尋語言：後端先用 LLM 翻譯查詢
+    text += t('translatedQuery', { label: queryLanguageLabel, query: translatedQuery, name: llmShortName(translatedBy) });
+  } else if (queryLanguage && queryLanguage !== language && queryLanguageLabel) {
+    // 輸入泰文、俄文等：後端偵測到查詢語言，就用那個語言搜尋
+    text += t('queryLanguage', { label: queryLanguageLabel });
+  }
+  if (searchedQuery && searchedQuery !== q) {
+    text += t('actualQuery', { query: searchedQuery });
+  }
+  if (warnings.length) {
+    text += t('partialFailure', { warnings: warnings.join('；') });
+  }
+  return text;
+}
+
+export function renderResult(r) {
+  // 搜尋來源（SerpApi）有附縮圖才顯示，不會另外去抓
+  const thumb = safeUrl(r.thumbnail, { allowData: true });
+  const thumbHtml = thumb
+    ? `<img class="result-thumb" src="${escapeHtml(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+    : '';
+  return `
+    <div class="result${thumb ? ' has-thumb' : ''}">
+      <div class="result-main">
+      <a href="${escapeHtml(r.url)}" title="${escapeHtml(r.title)}" target="_blank" rel="noopener">
+        ${escapeHtml(truncateText(r.title, MAX_TITLE_LENGTH))}
+      </a>
+      <div class="url" title="${escapeHtml(r.url)}">${escapeHtml(truncateText(r.url, MAX_URL_LENGTH))}</div>
+      <p>${escapeHtml(truncateText(r.snippet, MAX_SNIPPET_LENGTH))}</p>
+      <div class="score">
+        score: ${Number(r.score).toFixed(2)} · ${escapeHtml(t('resultSources'))}: ${escapeHtml(r.sources.join(', '))} · ${escapeHtml(t('resultRank'))}: ${r.rank}
+      </div>
+      ${renderStats(r.stats)}
+      ${renderLinkTree(r.linkTree)}
+      </div>
+      ${thumbHtml}
+    </div>`;
+}
+
+/** 字數和身份關鍵字次數（提案畫面示意的統計列）；計分前沒有就不顯示 */
+function renderStats(stats) {
+  if (!stats) return '';
+  const per = stats.words ? (stats.keywords * 100 / stats.words).toFixed(1) : '0.0';
+  const text = t('statsLine', {
+    words: Number(stats.words).toLocaleString(),
+    keywords: Number(stats.keywords).toLocaleString(),
+    per
+  }) + (stats.fromPage ? '' : t('statsSnippetOnly'));
+  return `<div class="stats">${escapeHtml(text)}</div>`;
+}
+
+// ===== Stage 4：相關搜尋、相關關鍵字 =====
+export function renderRelated(relatedEl, q, data) {
+  const searches = data.relatedSearches || [];
+  const keywords = data.relatedKeywords || [];
+  const rows = [];
+  if (searches.length) {
+    rows.push(renderRelatedRow(t('relatedSearches'), searches.map(s =>
+      `<button type="button" class="related-chip" data-q="${escapeHtml(s)}">${escapeHtml(s)}</button>`)));
+  }
+  if (keywords.length) {
+    rows.push(renderRelatedRow(t('relatedKeywords'), keywords.map(k => {
+      const title = t('relatedKeywordTitle', { pages: k.pages, count: k.count, weight: k.weight });
+      return `<button type="button" class="related-chip keyword" data-q="${escapeHtml(q + ' ' + k.word)}"
+        title="${escapeHtml(title)}">+ ${escapeHtml(k.word)}</button>`;
+    })));
+  }
+  relatedEl.innerHTML = rows.join('');
+  relatedEl.hidden = rows.length === 0;
+}
+
+function renderRelatedRow(label, chips) {
+  return `<div class="related-row"><span class="related-label">${escapeHtml(label)}</span>${chips.join('')}</div>`;
+}
+
+// ===== 連結樹 =====
+/** 每筆結果下方可展開的連結樹（計分算法沒有建樹時不顯示） */
+function renderLinkTree(tree) {
+  if (!tree) return '';
+  if (!tree.linkCount) {
+    return `<div class="link-tree-empty">${escapeHtml(t('treeEmpty'))}</div>`;
+  }
+  const summary = t('treeSummary', {
+    links: tree.linkCount,
+    related: tree.relatedCount,
+    ratio: (tree.relatedRatio * 100).toFixed(1),
+    fetched: tree.fetchedCount ?? 0
+  });
+  const rootKeywords = formatKeywordCounts(tree.root.keywordCounts);
+  return `
+    <details class="link-tree">
+      <summary>${escapeHtml(summary)}</summary>
+      ${rootKeywords ? `<div class="tree-root-keywords">${escapeHtml(t('treeRootKeywords', { list: rootKeywords }))}</div>` : ''}
+      <div class="tree-hint">${escapeHtml(t('treeHint'))}</div>
+      ${renderTreeChildren(tree.root.children)}
+    </details>`;
+}
+
+/** 遞迴畫出子節點（每一層是一個 <ul>） */
+function renderTreeChildren(children) {
+  if (!children || !children.length) return '';
+  return `<ul>${children.map(renderTreeNode).join('')}</ul>`;
+}
+
+function renderTreeNode(node) {
+  const label = node.text && node.text.trim() ? node.text.trim() : node.url;
+  const tags = [];
+  if (node.related) {
+    tags.push(`<span class="tree-tag related">${escapeHtml(t('treeRelated'))}: ${escapeHtml(node.matchedKeywords.join(', '))}</span>`);
+  }
+  const counts = formatKeywordCounts(node.keywordCounts);
+  if (node.fetched && counts) {
+    tags.push(`<span class="tree-tag counts">${escapeHtml(counts)}</span>`);
+  }
+  return `
+    <li class="depth-${node.depth}${node.related ? ' is-related' : ''}">
+      <a href="${escapeHtml(node.url)}" title="${escapeHtml(node.url)}" target="_blank" rel="noopener">${escapeHtml(truncateText(label, MAX_LINK_TEXT_LENGTH))}</a>
+      ${tags.join(' ')}
+      ${renderTreeChildren(node.children)}
+    </li>`;
+}
+
+/** {"柴犬": 3, "狗": 12} → "狗 ×12, 柴犬 ×3"（次數多的在前，最多顯示 5 個） */
+function formatKeywordCounts(counts) {
+  return Object.entries(counts || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_KEYWORDS_SHOWN)
+    .map(([word, n]) => `${word} ×${n}`)
+    .join(', ');
+}
