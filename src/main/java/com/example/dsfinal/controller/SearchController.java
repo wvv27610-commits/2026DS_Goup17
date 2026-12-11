@@ -74,9 +74,7 @@ public class SearchController {
     private final LanguageRegistry languages;
     private final RateLimitService rateLimits;
 
-    public SearchController(SearchService searchService, ImageSearchService imageSearchService,
-                            LlmCompareService llmCompareService,
-                            ProfileRegistry profiles, LanguageRegistry languages, RateLimitService rateLimits) {
+    public SearchController(SearchService searchService, ImageSearchService imageSearchService,LlmCompareService llmCompareService,ProfileRegistry profiles, LanguageRegistry languages, RateLimitService rateLimits) {
         this.searchService = searchService;
         this.imageSearchService = imageSearchService;
         this.llmCompareService = llmCompareService;
