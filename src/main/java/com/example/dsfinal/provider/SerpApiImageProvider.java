@@ -2,6 +2,7 @@ package com.example.dsfinal.provider;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -95,10 +96,35 @@ public class SerpApiImageProvider {
                         text(item.get("source")),
                         number(item.get("original_width")),
                         number(item.get("original_height")),
-                        rank++));
+                        rank++,
+                        isProduct(item),
+                        0));
             }
         }
         return results;
+    }
+
+    /** 購物網站（網址或來源名稱含這些字）的圖片算商品圖 */
+    static final List<String> SHOP_HINTS = List.of(
+            "shopee", "蝦皮", "pchome", "momo", "ruten", "露天", "buy.yahoo", "bid.yahoo", "yahoo購物", "yahoo奇摩購物",
+            "rakuten", "樂天", "amazon", "taobao", "淘寶", "tmall", "天貓", "jd.com", "京東", "aliexpress", "ebay",
+            "etsy", "walmart", "chewy", "petco", "petsmart", "lazada", "coupang", "酷澎", "pinkoi", "/product", "/products/",
+            "/shop/", "/item/", "購物");
+
+    /**
+     * 商品圖：Google 標成商品（SerpApi 的 is_product、tag），或來自購物網站。
+     * 只是標示，不刪：想買東西的人就是要找商品（前端可以切換「只看商品／不含商品」）。
+     */
+    static boolean isProduct(Map<?, ?> item) {
+        if (Boolean.TRUE.equals(item.get("is_product")) || item.get("price") != null) {
+            return true;
+        }
+        String tag = text(item.get("tag")).toLowerCase(Locale.ROOT);
+        if (tag.contains("product") || tag.contains("商品") || tag.contains("shopping")) {
+            return true;
+        }
+        String where = (text(item.get("link")) + " " + text(item.get("source"))).toLowerCase(Locale.ROOT);
+        return SHOP_HINTS.stream().anyMatch(where::contains);
     }
 
     private static String text(Object value) {

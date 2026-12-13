@@ -60,9 +60,9 @@
     </header>
     <form id="search-form">
       <input type="search" id="q" name="q" data-i18n-placeholder="searchPlaceholder" placeholder="輸入關鍵字…" autocomplete="off" autofocus>
-      <div class="search-tools" aria-hidden="true">
-        <button type="button" class="tool-button" tabindex="-1" title="語音搜尋">🎙</button>
-        <button type="button" class="tool-button" tabindex="-1" title="圖片搜尋">▣</button>
+      <div class="search-tools">
+        <button type="button" class="tool-button" id="voice-button" title="語音搜尋" aria-label="語音搜尋" data-i18n-title="voiceSearch">🎙</button>
+        <button type="button" class="tool-button" id="image-button" title="圖片搜尋" aria-label="圖片搜尋" data-i18n-title="imageSearchButton">▣</button>
       </div>
       <button type="submit" class="search-submit" data-i18n="searchButton">搜尋</button>
     </form>

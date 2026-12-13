@@ -462,6 +462,43 @@ body.mode-images .scorer-picker { display: none; }
   text-overflow: ellipsis;
 }
 .image-tile.broken { display: none; }
+.image-tile { position: relative; }
+.image-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  background: rgba(0, 0, 0, .65);
+  color: #fff;
+  font-size: .72rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.image-rank { font-weight: 600; margin-right: 4px; }
+.rank-move { font-size: .72rem; margin-right: 6px; }
+.rank-move.up { color: #1a9b50; }
+.rank-move.down { color: #d0453b; }
+.image-toolbar {
+  width: min(1100px, 96vw);
+  margin: 0 0 10px 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: .85rem;
+  color: var(--muted);
+}
+.image-option-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.image-option {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 3px 10px;
+  font-size: .82rem;
+}
+.image-option.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.image-empty { text-align: center; color: var(--muted); }
+.search-tools .tool-button.listening { color: #d0453b; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .4; } }
 @media (max-width: 520px) {
   .image-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
 }

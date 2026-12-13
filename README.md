@@ -577,9 +577,20 @@ d 是連結在第幾層，第 1 層權重 1、第 2 層權重 1/2。L 一定介�
 
 1. 查詢字串的處理和網頁搜尋**一樣**：加上身份的附加字、自動補「狗」（第 13 節）。例如「寵物主人」身份搜「柴犬」，實際送出的是 `柴犬 狗 飼養`，網頁上方會顯示這行
 2. `provider/SerpApiImageProvider.java` 呼叫 SerpApi，帶上語言的 `hl`、`gl`（和網頁搜尋一樣設定在 `languages.json`），把結果轉成 `ImageResult`（縮圖、原圖、標題、來源網站、所在網頁、尺寸）
-3. **不重新排序、不計分**：圖片沒有內文可以算，所以照 Google 圖片的順序顯示，「計分算法」選單在圖片分頁會隱藏
+3. **用我們的算法重新排序**（`scoring/ImageRanker.java`）：圖片沒有內文，下載 40 個網頁在免費主機上太慢，所以只看標題和來源網站：
 
-**API**：`GET /api/images?q=關鍵字&profile=身份id&lang=語言` → `{"results": [{"title", "thumbnail", "original", "pageUrl", "source", "width", "height", "rank"}, ...], "searchedQuery": "...", ...}`。沒有 key 回 503、搜尋失敗回 502，內容都是 `{"error": "原因"}`。
+   | 分數 | 怎麼算 |
+   |---|---|
+   | K 身份關鍵字 | 和網頁搜尋同一份字典（含負權重），標題裡每個詞 權重 × 次數（最多算 2 次）；和查詢詞重疊的負權重不算 |
+   | Q 查詢詞 | 標題有出現的查詢詞個數 × 2（規則和網頁搜尋一樣，含同義詞、整句涵蓋率） |
+   | R Google 底分 | 3 × (n − 名次 + 1) ÷ n：標題資訊少時大致維持 Google 的順序 |
+   | P 商品圖 | 想買東西（「飼料選購」身份，或查詢有「買、價格、推薦」等字）+2，否則 −2 |
+
+   同分照 Google 名次。每張圖左下角顯示 **G#名次**（Google 原本第幾名）和 **↑↓**（在我們的排序裡上升／下降幾名），滑鼠移上去或點開預覽可以看分數。上方可以切換「**Goo狗 / Google 原順序**」直接比較
+4. **商品圖不刪、只標示**（`SerpApiImageProvider.isProduct`）：Google 標成商品（`is_product`、`tag`），或來自購物網站（蝦皮、momo、PChome、Amazon、Chewy…），左上角顯示 🛒。想買東西的人就是要找商品，所以只調整順序，上方可以切換「全部 / 只看商品 / 不含商品」
+5. 搜尋框右邊的 **▣** 直接切到圖片分頁；**🎙** 用瀏覽器內建的語音辨識輸入（Chrome、Edge、Safari 支援，不支援的瀏覽器不顯示），說完直接搜尋
+
+**API**：`GET /api/images?q=關鍵字&profile=身份id&lang=語言` → `{"results": [{"title", "thumbnail", "original", "pageUrl", "source", "width", "height", "rank", "product", "score"}, ...]（照我們的分數排序，rank 是 Google 原本的名次）, "searchedQuery": "...", ...}`。沒有 key 回 503、搜尋失敗回 502，內容都是 `{"error": "原因"}`。
 
 **設定**（`application.properties`）：`search.image-results`，最多顯示幾張圖片（預設 40）。
 

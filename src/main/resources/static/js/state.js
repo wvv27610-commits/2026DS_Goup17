@@ -50,6 +50,10 @@ export const state = {
   // 目前圖片分頁的結果，和預覽視窗正在看第幾張
   imageResults: [],
   lightboxIndex: -1,
+  // 圖片的全部結果（照我們的分數排序）和目前的檢視方式；imageResults 是依檢視方式篩選、排序後實際顯示的
+  imageAll: [],
+  imageOrder: 'ours',     // ours（Goo狗 排序）或 google（Google 原本的順序）
+  imageFilter: 'all',     // all、products（只看商品）、no-products（不含商品）
   // 上一次網頁搜尋的查詢和結果（Stage 6 複製用）
   lastQuery: '',
   lastResults: [],

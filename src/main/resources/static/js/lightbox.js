@@ -11,14 +11,30 @@ const lightboxOriginal = document.getElementById('lightbox-original');
 const lightboxPrev = document.getElementById('lightbox-prev');
 const lightboxNext = document.getElementById('lightbox-next');
 
-export function renderImageTile(r, index) {
+/**
+ * @param ourRank 這張在 Goo狗 排序裡的名次（1 起算）；和 Google 名次（r.rank）不同時顯示 ↑↓
+ */
+export function renderImageTile(r, index, ourRank) {
   const thumb = safeUrl(r.thumbnail, { allowData: true }) || safeUrl(r.original);
   const caption = r.source || r.title || '';
+  const badge = r.product ? `<span class="image-badge">${escapeHtml(t('productBadge'))}</span>` : '';
+  let move = '';
+  if (ourRank && r.rank && ourRank !== r.rank) {
+    const up = ourRank < r.rank;
+    move = `<span class="rank-move ${up ? 'up' : 'down'}">${up ? '↑' : '↓'}${Math.abs(r.rank - ourRank)}</span>`;
+  }
+  const rankTitle = t('imageRanks', { google: r.rank, ours: ourRank ?? r.rank, score: r.score ?? 0 });
   return `
-    <button type="button" class="image-tile" data-index="${index}" title="${escapeHtml(r.title)}">
+    <button type="button" class="image-tile" data-index="${index}" title="${escapeHtml(r.title + '\n' + rankTitle)}">
+      ${badge}
       <img src="${escapeHtml(thumb)}" alt="${escapeHtml(r.title)}" loading="lazy" referrerpolicy="no-referrer">
-      <span class="image-caption">${escapeHtml(truncateText(caption, 40))}</span>
+      <span class="image-caption"><span class="image-rank">G#${Number(r.rank) || '?'}</span>${move}
+        ${escapeHtml(truncateText(caption, 34))}</span>
     </button>`;
+}
+
+function ourRankOf(r) {
+  return state.imageAll.indexOf(r) + 1;
 }
 
 export function openLightbox(index) {
@@ -46,6 +62,8 @@ export function openLightbox(index) {
   const meta = [];
   if (r.source) meta.push(t('imageSource', { source: r.source }));
   if (r.width && r.height) meta.push(t('imageSize', { w: r.width, h: r.height }));
+  if (r.rank) meta.push(t('imageRanks', { google: r.rank, ours: ourRankOf(r), score: r.score ?? 0 }));
+  if (r.product) meta.push(t('productBadge'));
   lightboxMeta.textContent = meta.join(' · ');
 
   setLink(lightboxPage, pageUrl);

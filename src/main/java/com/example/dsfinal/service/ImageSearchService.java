@@ -14,6 +14,8 @@ import com.example.dsfinal.model.ImageResult;
 import com.example.dsfinal.profile.Profile;
 import com.example.dsfinal.profile.ProfileRegistry;
 import com.example.dsfinal.provider.SerpApiImageProvider;
+import com.example.dsfinal.scoring.ImageRanker;
+import com.example.dsfinal.scoring.SearchQuery;
 import com.example.dsfinal.util.ApiKeys;
 import com.example.dsfinal.util.TtlCache;
 
@@ -22,7 +24,8 @@ import com.example.dsfinal.util.TtlCache;
  *   1. 查詢字串和網頁搜尋一樣處理（身份附加字、自動補「狗」，見 SearchService.buildSearchedQuery）
  *   2. 向 Google 圖片（SerpApi）搜尋，帶上語言參數
  *
- * 圖片沒有內文可以計分，所以不做重新排序，照 Google 圖片的順序回傳。
+ *   3. 用我們的算法重新排序（標題、來源、商品圖，見 scoring.ImageRanker）；每張都帶著 Google 原本的名次，
+ *      前端可以切回 Google 的順序比較
  */
 @Service
 public class ImageSearchService {
@@ -86,6 +89,8 @@ public class ImageSearchService {
             images = provider.search(searchedQuery, language, keys);
             cache.put(key, images);
         }
-        return new ImageResponse(images, searchedQuery, profile.id(), language.code());
+        // 計分很快（只看標題），所以快取的是 Google 原本的結果，每次依身份重新排
+        List<ImageResult> ranked = ImageRanker.rank(images, SearchQuery.parse(prepared.query()), profile);
+        return new ImageResponse(ranked, searchedQuery, profile.id(), language.code());
     }
 }

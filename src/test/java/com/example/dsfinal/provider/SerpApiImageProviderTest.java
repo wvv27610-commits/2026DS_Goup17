@@ -73,4 +73,17 @@ class SerpApiImageProviderTest {
         IllegalStateException e = assertThrows(IllegalStateException.class, () -> SerpApiImageProvider.parse(body, 10));
         assertEquals("Invalid API key.", e.getMessage());
     }
+
+    @Test
+    void marksProductImages() {
+        List<ImageResult> results = SerpApiImageProvider.parse(Map.of("images_results", List.of(
+                Map.of("title", "a", "thumbnail", "t", "link", "https://shopee.tw/item-1", "source", "蝦皮購物"),
+                Map.of("title", "b", "thumbnail", "t", "is_product", true),
+                Map.of("title", "c", "thumbnail", "t", "link", "https://zh.wikipedia.org/wiki/柴犬", "source", "Wikipedia"))),
+                10);
+
+        assertTrue(results.get(0).product());
+        assertTrue(results.get(1).product());
+        assertEquals(false, results.get(2).product());
+    }
 }

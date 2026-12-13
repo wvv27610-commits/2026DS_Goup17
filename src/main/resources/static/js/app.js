@@ -134,6 +134,10 @@ function applyStaticTexts() {
   document.querySelectorAll('[data-i18n-aria-label]').forEach(el => {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = t(el.dataset.i18nTitle);
+    el.setAttribute('aria-label', el.title);
+  });
   renderLlmButton();
   renderSearchLanguages();
 }
@@ -259,6 +263,7 @@ function clearResults() {
   state.searchSeq++;
   closeLightbox();
   state.imageResults = [];
+  state.imageAll = [];
   document.body.classList.remove('has-results');
   statusEl.textContent = '';
   resultsEl.innerHTML = '';
@@ -318,6 +323,7 @@ async function doImageSearch(q) {
   resultsEl.innerHTML = '';
   hideExtras();
   state.imageResults = [];
+  state.imageAll = [];
 
   try {
     const data = await apiGet('/api/images', {
@@ -327,23 +333,55 @@ async function doImageSearch(q) {
       searchLang: state.currentSearchLang
     });
     if (seq !== state.searchSeq) return;
-    // 沒有可顯示的圖（網址不是 http(s) 也不是內嵌圖）就略過
-    state.imageResults = (data.results || []).filter(r =>
+    // 沒有可顯示的圖（網址不是 http(s) 也不是內嵌圖）就略過；後端已經照我們的分數排好
+    state.imageAll = (data.results || []).filter(r =>
       safeUrl(r.thumbnail, { allowData: true }) || safeUrl(r.original));
-    let text = state.imageResults.length
-      ? t('foundImages', { count: state.imageResults.length, q })
+    let text = state.imageAll.length
+      ? t('foundImages', { count: state.imageAll.length, q })
       : t('notFoundImages', { q });
     if (data.searchedQuery && data.searchedQuery !== q) {
       text += t('actualQuery', { query: data.searchedQuery });
     }
     statusEl.textContent = text;
-    resultsEl.innerHTML = state.imageResults.length
-      ? `<div class="image-grid">${state.imageResults.map(renderImageTile).join('')}</div>`
-      : '';
+    renderImages();
   } catch (err) {
     if (seq !== state.searchSeq) return;
     statusEl.textContent = t('imageSearchFailed', { message: err.message });
   }
+}
+
+/** 依目前的排序（Goo狗／Google）和篩選（全部／只看商品／不含商品）畫圖片格子 */
+function renderImages() {
+  if (!state.imageAll.length) {
+    state.imageResults = [];
+    resultsEl.innerHTML = '';
+    return;
+  }
+  let list = state.imageAll.slice();
+  if (state.imageFilter === 'products') list = list.filter(r => r.product);
+  if (state.imageFilter === 'no-products') list = list.filter(r => !r.product);
+  if (state.imageOrder === 'google') list.sort((a, b) => a.rank - b.rank);
+  state.imageResults = list;
+
+  const products = state.imageAll.filter(r => r.product).length;
+  const button = (group, value, label) => {
+    const active = (group === 'order' ? state.imageOrder : state.imageFilter) === value;
+    return `<button type="button" class="image-option${active ? ' active' : ''}" data-${group}="${value}"
+      aria-pressed="${active}">${escapeHtml(label)}</button>`;
+  };
+  const toolbar = `
+    <div class="image-toolbar">
+      <span class="image-option-group">${escapeHtml(t('imageOrder'))}
+        ${button('order', 'ours', t('imageOrderOurs'))}${button('order', 'google', t('imageOrderGoogle'))}</span>
+      <span class="image-option-group">
+        ${button('filter', 'all', t('imageFilterAll'))}
+        ${button('filter', 'products', t('imageFilterProducts', { count: products }))}
+        ${button('filter', 'no-products', t('imageFilterNoProducts'))}</span>
+    </div>`;
+  const ourRank = r => state.imageAll.indexOf(r) + 1;
+  resultsEl.innerHTML = toolbar + (list.length
+    ? `<div class="image-grid">${list.map((r, i) => renderImageTile(r, i, ourRank(r))).join('')}</div>`
+    : `<p class="image-empty">${escapeHtml(t('imageFilterEmpty'))}</p>`);
 }
 
 // ===== 頁面事件 =====
@@ -365,8 +403,63 @@ function onRelatedClick(event) {
 }
 
 function onResultsClick(event) {
+  const option = event.target.closest('.image-option');
+  if (option) {
+    if (option.dataset.order) state.imageOrder = option.dataset.order;
+    if (option.dataset.filter) state.imageFilter = option.dataset.filter;
+    closeLightbox();
+    renderImages();
+    return;
+  }
   const tile = event.target.closest('.image-tile');
   if (tile) openLightbox(Number(tile.dataset.index));
+}
+
+// 搜尋框右邊的 ▣：切到圖片分頁（有輸入就直接搜圖片）
+function onImageButtonClick() {
+  if (state.currentMode !== 'images') {
+    state.currentMode = 'images';
+    renderModeTabs();
+  }
+  updateUrl(input.value);
+  searchAgainOrClear();
+}
+
+// 搜尋框右邊的 🎙：瀏覽器支援語音辨識（Chrome、Edge、Safari）就用說的輸入，辨識完直接搜尋
+function initVoiceSearch() {
+  const button = document.getElementById('voice-button');
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    button.hidden = true;
+    return;
+  }
+  let listening = null;
+  button.addEventListener('click', () => {
+    if (listening) {
+      listening.stop();
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = state.currentLang === 'en' ? 'en-US' : (state.currentLang || 'zh-TW');
+    recognition.interimResults = false;
+    recognition.onresult = event => {
+      const text = event.results[0][0].transcript.trim();
+      if (!text) return;
+      input.value = text;
+      updateUrl(text);
+      doSearch(text);
+    };
+    recognition.onend = () => {
+      listening = null;
+      button.classList.remove('listening');
+    };
+    recognition.onerror = event => {
+      statusEl.textContent = t('voiceFailed', { message: event.error });
+    };
+    listening = recognition;
+    button.classList.add('listening');
+    recognition.start();
+  });
 }
 
 function onImageError(event) {
@@ -391,6 +484,8 @@ modeTabsEl.addEventListener('click', onModeClick);
 resultsEl.addEventListener('click', onResultsClick);
 resultsEl.addEventListener('error', onImageError, true);   // error 事件不會往上傳，要用 capture
 relatedEl.addEventListener('click', onRelatedClick);
+document.getElementById('image-button').addEventListener('click', onImageButtonClick);
+initVoiceSearch();
 searchLangSelect.addEventListener('change', onSearchLangChange);
 
 // 先決定語言，再載入介面文字、身份和計分算法；網址有 ?q=xxx 時再自動搜尋
