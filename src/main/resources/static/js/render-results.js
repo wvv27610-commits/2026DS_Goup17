@@ -115,7 +115,10 @@ export function renderRelated(relatedEl, q, data) {
 
 /** Google 的「其他人也問了」：點開看 Google 的簡短回答和出處，也可以直接用 Goo狗 搜這個問題 */
 function renderQuestions(questions) {
-  const items = questions.map(item => {
+  // Google 常只給問題、不附回答（回答要另外花額度去拿）：這種直接做成按鈕，點了就搜這個問題
+  const chips = questions.filter(item => !item.snippet && !item.link).map(item =>
+    `<button type="button" class="related-chip" data-q="${escapeHtml(item.question)}">${escapeHtml(item.question)}</button>`);
+  const items = questions.filter(item => item.snippet || item.link).map(item => {
     const link = safeUrl(item.link);
     const source = link
       ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
@@ -134,7 +137,11 @@ function renderQuestions(questions) {
         </div>
       </details>`;
   }).join('');
-  return `<div class="related-questions"><span class="related-label">${escapeHtml(t('relatedQuestions'))}</span>${items}</div>`;
+  if (!items) {
+    return renderRelatedRow(t('relatedQuestions'), chips);
+  }
+  return `<div class="related-questions"><span class="related-label">${escapeHtml(t('relatedQuestions'))}</span>${items}`
+    + (chips.length ? `<div class="related-row">${chips.join('')}</div>` : '') + '</div>';
 }
 
 function renderRelatedRow(label, chips) {
