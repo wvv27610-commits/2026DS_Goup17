@@ -9,6 +9,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.example.dsfinal.model.RelatedQuestion;
+
 /** SerpApi google 回傳格式 → 結果 + 相關搜尋 */
 class SerpApiGoogleProviderTest {
 
@@ -31,6 +33,25 @@ class SerpApiGoogleProviderTest {
         assertEquals("", response.results().get(1).snippet());
         assertEquals("t", response.results().get(0).thumbnail());
         assertEquals(List.of("柴犬 價格"), response.relatedSearches());
+    }
+
+    @Test
+    void parsesPeopleAlsoAsk() {
+        ProviderResponse response = SerpApiGoogleProvider.parse(Map.of(
+                "related_questions", List.of(
+                        Map.of("question", "柴犬多久洗一次澡？", "snippet", "大約一個月一次",
+                                "title", "柴犬洗澡", "link", "https://a.com"),
+                        Map.of("question", "柴犬多久洗一次澡？"),
+                        // AI 摘要型：回答在 text_blocks，出處在 references
+                        Map.of("question", "柴犬會掉毛嗎？", "type", "ai_overview",
+                                "text_blocks", List.of(Map.of("snippet", "一年換兩次毛")),
+                                "references", List.of(Map.of("title", "換毛季", "link", "https://b.com"))),
+                        Map.of("snippet", "沒有問題"))), "google");
+
+        assertEquals(List.of(
+                new RelatedQuestion("柴犬多久洗一次澡？", "大約一個月一次", "柴犬洗澡", "https://a.com"),
+                new RelatedQuestion("柴犬會掉毛嗎？", "一年換兩次毛", "換毛季", "https://b.com")),
+                response.relatedQuestions());
     }
 
     @Test

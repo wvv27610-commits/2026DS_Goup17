@@ -50,6 +50,8 @@
   "statsSnippetOnly": "（網頁無法下載，只統計摘要）",
   "relatedSearches": "相關搜尋",
   "relatedKeywords": "相關關鍵字",
+  "relatedQuestions": "其他人也問了（Google）",
+  "searchThisQuestion": "用 Goo狗 搜這個問題",
   "relatedKeywordTitle": "前幾名結果中有 {pages} 個網頁提到，共 {count} 次（權重 {weight}）",
   "compareLabel": "和 LLM 比較",
   "copyPrompt": "複製 LLM 提示詞",

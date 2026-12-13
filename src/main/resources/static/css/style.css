@@ -128,6 +128,17 @@ button:hover { filter: brightness(1.08); }
 }
 .related-chip:hover { border-color: var(--accent); filter: none; }
 .related-chip.keyword { color: var(--text); }
+.related-questions { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.question {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-size: .9rem;
+}
+.question summary { cursor: pointer; }
+.question p { margin: 8px 0 6px; color: var(--muted); line-height: 1.5; }
+.question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .8rem; margin-bottom: 4px; }
 
 /* ===== Stage 6：和 LLM 比較 ===== */
 .compare-bar {
@@ -639,6 +650,7 @@ body.dark-mode .image-tile,
 body.dark-mode .related-chip,
 body.dark-mode .result { background: var(--card); border-color: var(--border); }
 body.dark-mode .excluded { background: var(--card); border-color: var(--border); }
+body.dark-mode .question { background: var(--card); border-color: var(--border); }
 body.dark-mode .paw-decoration { opacity: .28; }
 
 /* ===== Reference-style Goo狗首頁 ===== */

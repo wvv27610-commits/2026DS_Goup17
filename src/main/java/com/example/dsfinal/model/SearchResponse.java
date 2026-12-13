@@ -19,19 +19,21 @@ import java.util.List;
  * @param translatedBy    翻譯用的 LLM（例如 "Gemini (gemini-3.8-flash)"）；沒翻譯是 null
  * @param candidates      搜尋引擎一共給了幾筆（合併重複網址後、計分排除之前）
  * @param excluded        被計分算法排除的結果和原因（查詢詞沒出現等）
+ * @param relatedQuestions Google 的「其他人也問了」（SerpApi 的 related_questions）
  */
 public record SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
                              String scorer, String profile, String language,
                              List<String> relatedSearches, List<RelatedKeyword> relatedKeywords,
                              String queryLanguage, String queryLanguageLabel,
                              String translatedQuery, String translatedBy,
-                             int candidates, List<ExcludedResult> excluded) {
+                             int candidates, List<ExcludedResult> excluded,
+                             List<RelatedQuestion> relatedQuestions) {
 
     /** 沒有相關搜尋、相關關鍵字時用 */
     public SearchResponse(List<SearchResult> results, List<String> warnings, String searchedQuery,
                           String scorer, String profile, String language) {
         this(results, warnings, searchedQuery, scorer, profile, language, List.of(), List.of(), language, "", null, null,
-                results.size(), List.of());
+                results.size(), List.of(), List.of());
     }
 
     /** 沒有翻譯時用 */
@@ -40,6 +42,6 @@ public record SearchResponse(List<SearchResult> results, List<String> warnings, 
                           List<String> relatedSearches, List<RelatedKeyword> relatedKeywords,
                           String queryLanguage, String queryLanguageLabel) {
         this(results, warnings, searchedQuery, scorer, profile, language, relatedSearches, relatedKeywords,
-                queryLanguage, queryLanguageLabel, null, null, results.size(), List.of());
+                queryLanguage, queryLanguageLabel, null, null, results.size(), List.of(), List.of());
     }
 }

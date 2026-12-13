@@ -93,6 +93,7 @@ function renderStats(stats) {
 export function renderRelated(relatedEl, q, data) {
   const searches = data.relatedSearches || [];
   const keywords = data.relatedKeywords || [];
+  const questions = data.relatedQuestions || [];
   const rows = [];
   if (searches.length) {
     rows.push(renderRelatedRow(t('relatedSearches'), searches.map(s =>
@@ -105,8 +106,35 @@ export function renderRelated(relatedEl, q, data) {
         title="${escapeHtml(title)}">+ ${escapeHtml(k.word)}</button>`;
     })));
   }
+  if (questions.length) {
+    rows.push(renderQuestions(questions));
+  }
   relatedEl.innerHTML = rows.join('');
   relatedEl.hidden = rows.length === 0;
+}
+
+/** Google 的「其他人也問了」：點開看 Google 的簡短回答和出處，也可以直接用 Goo狗 搜這個問題 */
+function renderQuestions(questions) {
+  const items = questions.map(item => {
+    const link = safeUrl(item.link);
+    const source = link
+      ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+          truncateText(item.title || link, MAX_LINK_TEXT_LENGTH))}</a>`
+      : '';
+    const answer = item.snippet
+      ? `<p>${escapeHtml(truncateText(item.snippet, MAX_SNIPPET_LENGTH))}</p>`
+      : '';
+    return `
+      <details class="question">
+        <summary>${escapeHtml(item.question)}</summary>
+        ${answer}
+        <div class="question-actions">
+          ${source}
+          <button type="button" class="related-chip" data-q="${escapeHtml(item.question)}">${escapeHtml(t('searchThisQuestion'))}</button>
+        </div>
+      </details>`;
+  }).join('');
+  return `<div class="related-questions"><span class="related-label">${escapeHtml(t('relatedQuestions'))}</span>${items}</div>`;
 }
 
 function renderRelatedRow(label, chips) {

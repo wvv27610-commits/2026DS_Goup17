@@ -11,6 +11,7 @@ import org.springframework.web.client.RestClient;
 
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.util.ApiKeys;
+import com.example.dsfinal.model.RelatedQuestion;
 import com.example.dsfinal.model.SearchResult;
 
 /**
@@ -94,6 +95,7 @@ public class SerpApiGoogleProvider implements SearchProvider {
     static ProviderResponse parse(Map<String, Object> body, String source) {
         List<SearchResult> results = new ArrayList<>();
         List<String> related = new ArrayList<>();
+        List<RelatedQuestion> questions = new ArrayList<>();
         if (body == null) {
             return new ProviderResponse(results, related);
         }
@@ -129,7 +131,33 @@ public class SerpApiGoogleProvider implements SearchProvider {
                 }
             }
         }
-        return new ProviderResponse(results, related);
+
+        // 「其他人也問了」：[{"question": "...", "snippet": "...", "title": "...", "link": "..."}, ...]
+        // AI 摘要型的沒有 snippet／link，改用 text_blocks 第一段和 references 第一筆
+        if (body.get("related_questions") instanceof List<?> items) {
+            for (Object o : items) {
+                if (o instanceof Map<?, ?> item) {
+                    String question = text(item.get("question")).trim();
+                    if (question.isEmpty() || questions.stream().anyMatch(q -> q.question().equals(question))) {
+                        continue;
+                    }
+                    String snippet = text(item.get("snippet"));
+                    String title = text(item.get("title"));
+                    String link = text(item.get("link"));
+                    if (snippet.isEmpty() && item.get("text_blocks") instanceof List<?> blocks && !blocks.isEmpty()
+                            && blocks.get(0) instanceof Map<?, ?> block) {
+                        snippet = text(block.get("snippet"));
+                    }
+                    if (link.isEmpty() && item.get("references") instanceof List<?> refs && !refs.isEmpty()
+                            && refs.get(0) instanceof Map<?, ?> ref) {
+                        title = text(ref.get("title"));
+                        link = text(ref.get("link"));
+                    }
+                    questions.add(new RelatedQuestion(question, snippet.trim(), title.trim(), link.trim()));
+                }
+            }
+        }
+        return new ProviderResponse(results, related, questions);
     }
 
     private static String text(Object value) {

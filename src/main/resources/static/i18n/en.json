@@ -50,6 +50,8 @@
   "statsSnippetOnly": " (page could not be downloaded; snippet only)",
   "relatedSearches": "Related searches",
   "relatedKeywords": "Related keywords",
+  "relatedQuestions": "People also ask (Google)",
+  "searchThisQuestion": "Search this on Goo狗",
   "relatedKeywordTitle": "Mentioned by {pages} of the top pages, {count} times in total (weight {weight})",
   "compareLabel": "Compare with LLMs",
   "copyPrompt": "Copy LLM prompt",

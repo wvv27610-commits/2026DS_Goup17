@@ -25,6 +25,7 @@ import com.example.dsfinal.language.LanguageRegistry;
 import com.example.dsfinal.crawler.HtmlKeywordExtractor.PageContent;
 import com.example.dsfinal.model.PageStats;
 import com.example.dsfinal.model.RelatedKeyword;
+import com.example.dsfinal.model.RelatedQuestion;
 import com.example.dsfinal.model.ScorerInfo;
 import com.example.dsfinal.model.ExcludedResult;
 import com.example.dsfinal.model.SearchResponse;
@@ -211,7 +212,8 @@ public class SearchService {
 
         // 2 + 3. 所有來源同時搜尋，並合併重複網址
         List<String> engineRelated = new ArrayList<>();
-        List<SearchResult> merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated);
+        List<RelatedQuestion> questions = new ArrayList<>();
+        List<SearchResult> merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated, questions);
 
         // 自動加的引號讓搜尋引擎 0 筆（例如「"壁蝨" "預防" 狗 飼養」，不加引號有 8 筆）→ 拿掉引號再搜一次。
         // 有來源失敗時不重試（重試也會失敗，只會多用一次額度）。
@@ -220,7 +222,8 @@ public class SearchService {
             if (!unquoted.equals(searchedQuery)) {
                 searchedQuery = unquoted;
                 engineRelated.clear();
-                merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated);
+                questions.clear();
+                merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated, questions);
             }
         }
 
@@ -238,7 +241,7 @@ public class SearchService {
         return new SearchResponse(results, warnings, searchedQuery, usedScorerId, profile.id(), uiLanguage.code(),
                 relatedSearches, relatedKeywords, language.code(), language.label(),
                 prepared.translatedBy() == null ? null : userQuery, prepared.translatedBy(),
-                merged.size(), excluded);
+                merged.size(), excluded, List.copyOf(questions.subList(0, Math.min(relatedLimit, questions.size()))));
     }
 
     /** 查詢用的語言：開啟偵測（search.detect-query-language）時看查詢本身，否則用介面語言 */
@@ -331,7 +334,8 @@ public class SearchService {
      * 單一來源失敗只會加一則警告；全部失敗才丟出例外。
      */
     private List<SearchResult> searchAllProviders(String searchedQuery, Language language, ApiKeys keys,
-                                                  List<String> warnings, List<String> related) {
+                                                  List<String> warnings, List<String> related,
+                                                  List<RelatedQuestion> questions) {
         ApiKeys k = keys == null ? ApiKeys.NONE : keys;
         // 使用者輸入了自己的搜尋 key：只用他有 key 的來源（不再花伺服器的額度，見 SearchProvider.hasUserKey）
         List<SearchProvider> enabled = providers.stream()
@@ -354,6 +358,11 @@ public class SearchService {
                     byUrl.merge(normalizeUrl(r.url()), r, SearchService::combine);
                 }
                 related.addAll(response.relatedSearches());
+                for (RelatedQuestion q : response.relatedQuestions()) {
+                    if (questions.stream().noneMatch(existing -> existing.question().equals(q.question()))) {
+                        questions.add(q);
+                    }
+                }
             } catch (Exception e) {
                 warnings.add(errorMessage(e, enabled.get(i)));
             }
