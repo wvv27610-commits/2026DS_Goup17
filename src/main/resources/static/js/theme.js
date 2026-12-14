@@ -17,7 +17,7 @@ function applyTheme(theme) {
   if (themeToggleBtn) {
     themeToggleBtn.textContent = dark ? '🌙' : '☀️';
     themeToggleBtn.setAttribute('aria-label', dark ? '切換為淺色模式' : '切換為深色模式');
-    themeToggleBtn.setAttribute('title', dark ? '淺色模式' : '深色模式');
+    themeToggleBtn.setAttribute('title', '切換主題');
   }
 }
 

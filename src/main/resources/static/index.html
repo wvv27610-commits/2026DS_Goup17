@@ -21,7 +21,17 @@
           <select id="lang"></select>
         </label>
         <button type="button" class="theme-toggle" aria-label="切換主題" title="切換主題">☀️</button>
-        <button type="button" class="avatar-button" aria-label="使用者">🐶</button>
+        <div class="dog-assistant">
+          <button type="button" id="dog-assistant-toggle" class="avatar-button"
+                  aria-label="狗狗小幫手" title="狗狗小幫手" aria-expanded="false"
+                  aria-controls="dog-assistant-panel" data-i18n-title="dogAssistantLabel">🐶</button>
+          <section id="dog-assistant-panel" class="dog-assistant-panel" aria-labelledby="dog-assistant-title" hidden>
+            <h2 id="dog-assistant-title" data-i18n="dogAssistantTitle">狗狗小幫手</h2>
+            <p class="dog-assistant-fact-label" data-i18n="dogFactLabel">每日狗狗小知識</p>
+            <p id="dog-assistant-fact" class="dog-assistant-fact"></p>
+            <button type="button" id="dog-assistant-topic" class="compare-btn primary" data-i18n="dogRandomTopic">幫我找個主題</button>
+          </section>
+        </div>
       </div>
     </div>
   </header>

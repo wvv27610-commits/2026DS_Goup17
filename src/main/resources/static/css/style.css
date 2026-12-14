@@ -763,6 +763,37 @@ body.dark-mode .paw-decoration { opacity: .28; }
   border: 0;
   font-size: 18px;
 }
+.dog-assistant { position: relative; }
+.dog-assistant-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 21;
+  width: min(300px, calc(100vw - 24px));
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(31,35,40,.16);
+}
+.dog-assistant-panel[hidden] { display: none; }
+.dog-assistant-panel h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+}
+.dog-assistant-fact-label {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dog-assistant-fact {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.dog-assistant-panel .compare-btn { width: 100%; }
 body:not(.has-results) main {
   padding-top: 24px;
   min-height: calc(100vh - 46px);

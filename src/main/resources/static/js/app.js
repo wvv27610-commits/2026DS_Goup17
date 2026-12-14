@@ -3,6 +3,7 @@ import { initKeys } from './keys.js';
 import { closeLightbox, initLightbox, openLightbox, renderImageTile } from './lightbox.js';
 import { hideLlmCompare, initLlmCompare, loadLlmStatus, renderLlmButton, showCompare } from './llm-compare.js';
 import { buildStatusText, renderExcluded, renderRelated, renderResult } from './render-results.js';
+import { initDogAssistant } from './dog-assistant.js';
 import {
   LANG_STORAGE_KEY,
   SEARCH_LANG_STORAGE_KEY,
@@ -29,6 +30,11 @@ const modeTabsEl = document.getElementById('mode-tabs');
 const relatedEl = document.getElementById('related');
 const searchLangSelect = document.getElementById('search-lang');
 const searchLangHintEl = document.getElementById('search-lang-hint');
+const renderDogAssistant = initDogAssistant({
+  input,
+  form,
+  getLanguage: () => state.currentLang
+});
 
 // ===== 語言與搜尋語言 =====
 async function loadLanguages() {
@@ -138,6 +144,7 @@ function applyStaticTexts() {
     el.title = t(el.dataset.i18nTitle);
     el.setAttribute('aria-label', el.title);
   });
+  renderDogAssistant();
   renderLlmButton();
   renderSearchLanguages();
 }
