@@ -688,7 +688,13 @@ body.dark-mode .related-chip,
 body.dark-mode .result { background: var(--card); border-color: var(--border); }
 body.dark-mode .excluded { background: var(--card); border-color: var(--border); }
 body.dark-mode .question { background: var(--card); border-color: var(--border); }
-body.dark-mode .paw-decoration { opacity: .28; }
+body.dark-mode .brand-paw,
+body.dark-mode .brand h1::after,
+body.dark-mode .paw-decoration {
+  color: #fff;
+  filter: brightness(0) invert(1);
+}
+body.dark-mode .paw-decoration { opacity: 1; }
 
 /* ===== Reference-style Goo狗首頁 ===== */
 .app-header {

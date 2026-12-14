@@ -26,6 +26,178 @@ const facts = [
   {
     zh: '狗狗需要隨時有乾淨飲水，尤其在運動或天氣炎熱之後。',
     en: 'Dogs should always have access to clean water, especially after exercise or in hot weather.'
+  },
+  {
+    zh: '狗狗能聽見比人類更高頻率的聲音。',
+    en: 'Dogs can hear sounds at higher frequencies than humans.'
+  },
+  {
+    zh: '狗狗的色彩視覺和人類不同，藍色與黃色較容易辨認。',
+    en: 'Dogs see colors differently from humans; blue and yellow are easier for them to distinguish.'
+  },
+  {
+    zh: '成年狗通常有42顆恆齒。',
+    en: 'Adult dogs typically have 42 permanent teeth.'
+  },
+  {
+    zh: '幼犬會在成長過程中由乳牙換成恆齒。',
+    en: 'Puppies gradually replace their baby teeth with adult teeth as they grow.'
+  },
+  {
+    zh: '狗狗指甲會持續生長，修剪需求會因活動量和地面而異。',
+    en: 'Dog nails keep growing, and trimming needs vary with activity and surfaces.'
+  },
+  {
+    zh: '不同毛型的狗狗需要不同的梳理方式。',
+    en: 'Different coat types need different grooming routines.'
+  },
+  {
+    zh: '狗狗主要透過喘氣散熱。',
+    en: 'Dogs mainly cool themselves by panting.'
+  },
+  {
+    zh: '狗狗腳掌有汗腺，但汗液不是主要的散熱方式。',
+    en: 'Dogs have sweat glands in their paw pads, but sweating is not their main way to cool down.'
+  },
+  {
+    zh: '狗狗會利用熟悉的氣味辨認周遭的人和環境。',
+    en: 'Dogs use familiar scents to recognize people and learn about their surroundings.'
+  },
+  {
+    zh: '遊戲鞠躬常是狗狗邀請玩耍的訊號。',
+    en: 'A play bow is often a dog’s invitation to play.'
+  },
+  {
+    zh: '玩耍時適時休息，能讓狗狗有機會平靜下來。',
+    en: 'Breaks during play give dogs a chance to settle down.'
+  },
+  {
+    zh: '狗狗會用整體姿勢和表情傳遞訊息，不宜只看尾巴判斷情緒。',
+    en: 'Dogs communicate through their overall posture and expression, not just their tails.'
+  },
+  {
+    zh: '耳朵朝向能提供狗狗注意什麼的線索，但仍要搭配整體情境觀察。',
+    en: 'Ear position can hint at what a dog is noticing, but consider the whole situation.'
+  },
+  {
+    zh: '舔嘴唇有時可能和緊張有關，也可能有其他原因，要結合情境判斷。',
+    en: 'Lip licking can sometimes be related to stress, but context matters.'
+  },
+  {
+    zh: '每隻狗對社交、撫摸和遊戲的喜好都不同。',
+    en: 'Every dog has individual preferences for socializing, petting, and play.'
+  },
+  {
+    zh: '提供安靜安全的角落，讓狗狗能自行休息。',
+    en: 'A quiet, safe spot gives a dog a place to rest undisturbed.'
+  },
+  {
+    zh: '可預期的生活作息能幫助狗狗熟悉日常流程。',
+    en: 'A predictable routine can help dogs become familiar with daily activities.'
+  },
+  {
+    zh: '獎勵想要的行為，是正向訓練的一種方式。',
+    en: 'Rewarding behaviors you want is one form of positive training.'
+  },
+  {
+    zh: '家人使用一致的口令，能讓訓練訊號更清楚。',
+    en: 'Consistent cues from family members make training signals clearer.'
+  },
+  {
+    zh: '行為發生後盡快給獎勵，較容易讓狗狗連結行為與結果。',
+    en: 'A timely reward helps a dog connect a behavior with its outcome.'
+  },
+  {
+    zh: '狗狗在不同年齡都能學習新事物，進度則因個體而異。',
+    en: 'Dogs can learn at any age, though progress varies by individual.'
+  },
+  {
+    zh: '漸進接觸新環境和聲音，比一次接觸太多刺激更容易適應。',
+    en: 'Gradual exposure to new places and sounds can be easier than too much at once.'
+  },
+  {
+    zh: '嗅聞遊戲能讓狗狗運用嗅覺探索。',
+    en: 'Scent games let dogs explore with their noses.'
+  },
+  {
+    zh: '益智玩具能讓狗狗在日常中動腦解題。',
+    en: 'Puzzle toys give dogs a chance to think and solve problems.'
+  },
+  {
+    zh: '散步提供身體活動，也讓狗狗接觸新的氣味和環境。',
+    en: 'Walks provide exercise and opportunities to experience new scents and surroundings.'
+  },
+  {
+    zh: '狗狗需要的睡眠時間會隨年齡、健康和活動量而不同。',
+    en: 'A dog’s sleep needs vary with age, health, and activity level.'
+  },
+  {
+    zh: '幼犬在成長期間通常需要較多睡眠和休息。',
+    en: 'Puppies generally need plenty of sleep and rest as they grow.'
+  },
+  {
+    zh: '狗狗睡覺時偶爾抽動，可能和夢境或睡眠階段有關。',
+    en: 'Occasional twitching during sleep may be related to dreaming or sleep stages.'
+  },
+  {
+    zh: '狗狗可能學會辨認熟悉人的聲音。',
+    en: 'Dogs can learn to recognize familiar people’s voices.'
+  },
+  {
+    zh: '狗狗能把特定聲音或提示和日常活動連結起來。',
+    en: 'Dogs can associate particular sounds or cues with everyday activities.'
+  },
+  {
+    zh: '狗狗通常有第三眼瞼，能協助保護眼球表面。',
+    en: 'Dogs have a third eyelid that helps protect the surface of the eye.'
+  },
+  {
+    zh: '狗狗的鬍鬚能協助感知臉部周邊的觸碰和空間。',
+    en: 'A dog’s whiskers help sense touch and nearby space around its face.'
+  },
+  {
+    zh: '狗狗鼻子乾或濕，不能單獨用來判斷健康狀況。',
+    en: 'A dog’s nose being dry or wet alone does not determine its health.'
+  },
+  {
+    zh: '腳掌肉墊有助於緩衝和抓地。',
+    en: 'Paw pads help with cushioning and traction.'
+  },
+  {
+    zh: '狗狗會用氣味留下訊息，其他狗能嗅聞到這些氣味資訊。',
+    en: 'Dogs leave scent messages that other dogs can detect.'
+  },
+  {
+    zh: '狗狗能轉動耳朵朝向聲音，耳型會影響可動程度。',
+    en: 'Dogs can orient their ears toward sounds, though ear shape affects how much they can move them.'
+  },
+  {
+    zh: '有些犬種有雙層被毛，換毛情況則因狗狗而異。',
+    en: 'Some breeds have a double coat, and shedding varies from dog to dog.'
+  },
+  {
+    zh: '狗狗在昏暗環境中的視力通常比人類好。',
+    en: 'Dogs generally see better than humans in dim light.'
+  },
+  {
+    zh: '光線照到狗狗眼睛時出現反光，和眼內的反光層有關。',
+    en: 'The glow seen when light hits a dog’s eyes comes from a reflective layer inside the eye.'
+  },
+  {
+    zh: '狗狗的個性受多種因素影響，同品種的個體也可能很不一樣。',
+    en: 'A dog’s personality is shaped by many factors, and dogs of the same breed can differ.'
+  },
+  {
+    zh: '狗狗感受食物時會同時運用嗅覺和味覺。',
+    en: 'Dogs use both smell and taste when experiencing food.'
+  },
+  {
+    zh: '許多狗狗前腳有狼爪，位置比一般腳趾略高。',
+    en: 'Many dogs have dewclaws on their front legs, set a little higher than the other toes.'
+  },
+  {
+    zh: '幼犬通常有28顆乳牙，之後會逐漸換成恆齒。',
+    en: 'Puppies typically have 28 baby teeth, which are gradually replaced by adult teeth.'
   }
 ];
 
