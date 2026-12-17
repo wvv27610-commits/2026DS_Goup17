@@ -14,7 +14,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -77,30 +76,7 @@ public class SearchService {
     /** 把查詢翻成使用者選的搜尋語言（可能是 null：測試或沒有 LLM 時） */
     private final QueryTranslator translator;
 
-    public SearchService(List<SearchProvider> providers,
-                         Map<String, ResultScorer> scorers,
-                         ProfileRegistry profiles,
-                         LanguageRegistry languages,
-                         HtmlKeywordExtractor pageFetcher,
-                         LinkTreeBuilder linkTrees,
-                         @Value("${search.scorer:my}") String scorerName,
-                         @Value("${search.query-prefix:}") String globalPrefix,
-                         @Value("${search.query-suffix:}") String globalSuffix,
-                         @Value("${search.auto-dog-words:狗,狗狗,犬,dog,dogs}") String autoDogWords,
-                         @Value("${search.dog-dictionary-profile:pet-owner}") String dogDictionaryProfile,
-                         @Value("${search.related.pages:5}") int relatedPages,
-                         @Value("${search.related.min-pages:2}") int relatedMinPages,
-                         @Value("${search.related.limit:8}") int relatedLimit,
-                         @Value("${search.detect-query-language:true}") boolean detectQueryLanguage,
-                         @Value("${search.cache-size:200}") int cacheSize,
-                         @Value("${search.cache-minutes:30}") int cacheMinutes) {
-        this(providers, scorers, profiles, languages, pageFetcher, linkTrees, scorerName, globalPrefix, globalSuffix,
-                autoDogWords, dogDictionaryProfile, relatedPages, relatedMinPages, relatedLimit, detectQueryLanguage,
-                cacheSize, cacheMinutes, null);
-    }
-
     /** translator 是 null 時不能翻譯（選了搜尋語言也只會用那個語言的參數搜原文） */
-    @Autowired
     public SearchService(List<SearchProvider> providers,
                          Map<String, ResultScorer> scorers,
                          ProfileRegistry profiles,
@@ -169,28 +145,16 @@ public class SearchService {
         return list;
     }
 
-    /** 用預設語言搜尋（舊的呼叫方式） */
-    public SearchResponse search(String query, String profileId, String scorerId) {
-        return search(query, profileId, scorerId, null);
-    }
-
     /**
-     * @param profileId    身份 id；沒給或找不到就用 profiles.json 的第一個
-     * @param scorerId     計分算法的 id（@Component 的名字）；沒給或找不到就用 search.scorer 設定的預設算法
-     * @param languageCode 介面語言代碼（例如 zh-TW、en）；沒給或找不到就用 languages.json 的預設語言。
-     *                     實際搜尋用的語言看查詢本身（見 queryLanguage），偵測不出來才用這個
-     */
-    public SearchResponse search(String query, String profileId, String scorerId, String languageCode) {
-        return search(query, profileId, scorerId, languageCode, null, ApiKeys.NONE);
-    }
-
-    /**
+     * @param profileId          身份 id；沒給或找不到就用 profiles.json 的第一個
+     * @param scorerId           計分算法的 id（@Component 的名字）；沒給或找不到就用 search.scorer 設定的預設算法
+     * @param languageCode       介面語言代碼（例如 zh-TW、en）；沒給或找不到就用 languages.json 的預設語言。
+     *                           實際搜尋用的語言看查詢本身（見 queryLanguage），偵測不出來才用這個
      * @param searchLanguageCode 使用者選的搜尋語言；空的 = 自動（看查詢本身）。
      *                           和查詢的語言不同時，先用 LLM 把查詢翻成這個語言再搜尋
      * @param keys               使用者在網頁上輸入的 API key（沒輸入的用伺服器設定的）
      */
-    public SearchResponse search(String query, String profileId, String scorerId, String languageCode,
-                                 String searchLanguageCode, ApiKeys keys) {
+    public SearchResponse search(String query, String profileId, String scorerId, String languageCode,String searchLanguageCode, ApiKeys keys) {
         Language uiLanguage = languages.get(languageCode);
         String usedScorerId = (scorerId != null && scorers.containsKey(scorerId)) ? scorerId : defaultScorerId;
         ResultScorer scorer = scorers.get(usedScorerId);
@@ -213,19 +177,8 @@ public class SearchService {
         // 2 + 3. 所有來源同時搜尋，並合併重複網址
         List<String> engineRelated = new ArrayList<>();
         List<RelatedQuestion> questions = new ArrayList<>();
+        
         List<SearchResult> merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated, questions);
-
-        // 自動加的引號讓搜尋引擎 0 筆（例如「"壁蝨" "預防" 狗 飼養」，不加引號有 8 筆）→ 拿掉引號再搜一次。
-        // 有來源失敗時不重試（重試也會失敗，只會多用一次額度）。
-        if (merged.isEmpty() && warnings.isEmpty()) {
-            String unquoted = buildSearchedQuery(userQuery, profile, language, false);
-            if (!unquoted.equals(searchedQuery)) {
-                searchedQuery = unquoted;
-                engineRelated.clear();
-                questions.clear();
-                merged = searchAllProviders(searchedQuery, language, keys, warnings, engineRelated, questions);
-            }
-        }
 
         // 4 + 5. 計分、排序（順便算每筆的字數、關鍵字次數）；被排除的記下原因給使用者看
         List<ExcludedResult> excluded = new ArrayList<>();
@@ -233,10 +186,8 @@ public class SearchService {
         results.sort(rankingOrder(parsedQuery));
 
         // 6. 相關搜尋、相關關鍵字
-        List<String> relatedSearches = RelatedSearchCleaner.clean(
-                engineRelated, userQuery, addedWords(profile), relatedLimit);
-        List<RelatedKeyword> relatedKeywords = RelatedKeywordMiner.mine(
-                topTexts(results), profile, parsedQuery, autoDogWords, relatedMinPages, relatedLimit);
+        List<String> relatedSearches = RelatedSearchCleaner.clean(engineRelated, userQuery, addedWords(profile), relatedLimit);
+        List<RelatedKeyword> relatedKeywords = RelatedKeywordMiner.mine(topTexts(results), profile, parsedQuery, autoDogWords, relatedMinPages, relatedLimit);
 
         return new SearchResponse(results, warnings, searchedQuery, usedScorerId, profile.id(), uiLanguage.code(),
                 relatedSearches, relatedKeywords, language.code(), language.label(),
@@ -297,12 +248,7 @@ public class SearchService {
 
     /** 全域前綴 + （身份前綴 + 使用者輸入 + 身份後綴，經 QueryExpander 調整）+ 全域後綴（空的部分略過） */
     String buildSearchedQuery(String userQuery, Profile profile, Language language) {
-        return buildSearchedQuery(userQuery, profile, language, true);
-    }
-
-    /** quote = false：不幫查詢詞加引號（加了引號 0 筆時重試用） */
-    String buildSearchedQuery(String userQuery, Profile profile, Language language, boolean quote) {
-        String expanded = QueryExpander.expand(userQuery, profile, autoDogWords, dogWords(language), quote);
+        String expanded = QueryExpander.expand(userQuery, profile, autoDogWords, dogWords(language));
         List<String> parts = new ArrayList<>();
         for (String part : List.of(globalPrefix, expanded, globalSuffix)) {
             if (!part.isBlank()) {

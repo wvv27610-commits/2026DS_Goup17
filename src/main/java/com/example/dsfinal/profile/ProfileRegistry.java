@@ -1,64 +1,64 @@
 package com.example.dsfinal.profile;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.boot.json.JsonParserFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 import com.example.dsfinal.language.Language;
 import com.example.dsfinal.language.LanguageRegistry;
+import com.example.dsfinal.util.Json;
 
 /**
- * 讀取 profiles.json（預設語言）和 profiles.<語言>.json（翻譯），提供所有身份。
- * 改完 json 存檔，devtools 會自動重新啟動，前端就會出現新的身份按鈕。
- *
- * 翻譯檔的格式：以身份 id 為 key，只寫要翻譯的欄位即可
- *   { "pet-owner": { "name": "Dog owner", "querySuffix": "dog", "keywords": { "corgi": 3 } } }
- * 翻譯檔不存在、或沒有某個身份的翻譯（例如只用來搜尋的日文、韓文），就用「英文翻譯 + 這個語言的狗字」：
- *   關鍵字 = 預設語言 + 英文 + languages.json 裡這個語言的 dogWords（權重 2）
- *   搜尋附加字 = 這個語言的第一個狗字（例如 犬、강아지），不會把中文的「狗 飼養」補在日文查詢後面
- *
- * 分組：profiles.json 的 "groups": [ {"id": "daily", "name": "日常照顧"}, ... ]，
- * 每個身份用 "group": "daily" 指定組別；翻譯檔用 "groups": { "daily": {"name": "Daily care"} } 翻譯組名。
+ * 讀取 profiles.json（預設語言）和 profiles.<語言>.json（翻譯），提供所有身份與分組。
+ * 沒有翻譯的語言會借用英文翻譯的關鍵字 + 該語言的狗字（權重 2），搜尋附加字只用該語言第一個狗字。
  */
 @Component
 public class ProfileRegistry {
 
     private static final String FILE = "profiles.json";
+    private static final String FALLBACK_LANGUAGE = "en";
+    private static final double DOG_WORD_WEIGHT = 2.0;
 
-    /** 預設語言的身份（profiles.json 的內容） */
+    private record ProfilesFile(List<ProfileGroup> groups, List<ProfileEntry> profiles) {}
+
+    private record ProfileEntry(String id, String name, String description,
+                                Map<String, Double> keywords, List<String> stopwords,
+                                String queryPrefix, String querySuffix, String group) {
+        Profile toProfile(String defaultCode) {
+            return new Profile(clean(id), clean(name), clean(description),
+                    keywords == null ? Map.of() : new LinkedHashMap<>(keywords),
+                    stopwords == null ? List.of() : List.copyOf(stopwords),
+                    clean(queryPrefix), clean(querySuffix), clean(group), defaultCode, true);
+        }
+
+        private static String clean(String s) {
+            return s == null ? "" : s.trim();
+        }
+    }
+
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
-    /** 分組（預設語言，照 profiles.json 的順序） */
     private final List<ProfileGroup> groups = new ArrayList<>();
-    /** 語言代碼 → 身份 id → 翻譯區塊 */
     private final Map<String, Map<?, ?>> translations = new LinkedHashMap<>();
     private final LanguageRegistry languages;
-    /** 沒有翻譯時借用哪個語言的翻譯 */
-    private static final String FALLBACK_LANGUAGE = "en";
-    /** 沒有翻譯時，這個語言的狗字當關鍵字的權重 */
-    private static final double DOG_WORD_WEIGHT = 2.0;
 
     public ProfileRegistry(LanguageRegistry languages) throws IOException {
         this.languages = languages;
         String defaultCode = languages.defaultLanguage().code();
 
-        Map<String, Object> root = JsonParserFactory.getJsonParser().parseMap(readFile(FILE));
-        if (root.get("groups") instanceof List<?> list) {
-            for (Object item : list) {
-                Map<?, ?> json = (Map<?, ?>) item;
-                groups.add(new ProfileGroup(ProfileLocalizer.text(json.get("id")), ProfileLocalizer.text(json.get("name"))));
-            }
+        ProfilesFile root = Json.readResource(FILE, ProfilesFile.class);
+        if (root.groups() != null) {
+            groups.addAll(root.groups());
         }
-        for (Object item : (List<?>) root.get("profiles")) {
-            Profile profile = toProfile((Map<?, ?>) item, defaultCode);
-            profiles.put(profile.id(), profile);
+        if (root.profiles() != null) {
+            for (ProfileEntry entry : root.profiles()) {
+                Profile profile = entry.toProfile(defaultCode);
+                profiles.put(profile.id(), profile);
+            }
         }
         if (profiles.isEmpty()) {
             throw new IllegalStateException(FILE + " 裡至少要有一個身份");
@@ -70,7 +70,7 @@ public class ProfileRegistry {
             }
             String file = "profiles." + language.code() + ".json";
             if (new ClassPathResource(file).exists()) {
-                translations.put(language.code(), JsonParserFactory.getJsonParser().parseMap(readFile(file)));
+                translations.put(language.code(), Json.readResource(file, Map.class));
             }
         }
     }
@@ -82,20 +82,14 @@ public class ProfileRegistry {
 
     /** 所有身份，換成指定語言 */
     public List<Profile> all(String languageCode) {
-        List<Profile> list = new ArrayList<>();
-        for (Profile profile : profiles.values()) {
-            list.add(localize(profile, languageCode));
-        }
-        return list;
+        return profiles.values().stream().map(p -> localize(p, languageCode)).toList();
     }
 
     /** 所有分組，組名換成指定語言（沒翻譯的沿用預設語言） */
     public List<ProfileGroup> groups(String languageCode) {
-        Language language = languages.get(languageCode);
-        Map<?, ?> byId = translations.get(language.code());
+        Map<?, ?> byId = translations.get(languages.get(languageCode).code());
         Object translatedGroups = byId == null ? null : byId.get("groups");
-        List<ProfileGroup> list = new ArrayList<>();
-        for (ProfileGroup group : groups) {
+        return groups.stream().map(group -> {
             String name = group.name();
             if (translatedGroups instanceof Map<?, ?> map && map.get(group.id()) instanceof Map<?, ?> block) {
                 String translated = ProfileLocalizer.text(block.get("name"));
@@ -103,9 +97,8 @@ public class ProfileRegistry {
                     name = translated;
                 }
             }
-            list.add(new ProfileGroup(group.id(), name));
-        }
-        return list;
+            return new ProfileGroup(group.id(), name);
+        }).toList();
     }
 
     /** 用 id 找身份；找不到或沒給就用第一個（預設語言） */
@@ -127,10 +120,9 @@ public class ProfileRegistry {
             return base;
         }
         Map<?, ?> block = translation(language.code(), base.id());
-        if (block != null) {
-            return ProfileLocalizer.localize(base, block, language.code());
-        }
-        return untranslated(base, language);
+        return block != null
+                ? ProfileLocalizer.localize(base, block, language.code())
+                : untranslated(base, language);
     }
 
     /** 沒有這個語言的翻譯：英文翻譯的關鍵字 + 這個語言的狗字，搜尋附加字只用這個語言的狗字 */
@@ -150,27 +142,5 @@ public class ProfileRegistry {
         Map<?, ?> byId = translations.get(languageCode);
         Object block = byId == null ? null : byId.get(profileId);
         return block instanceof Map<?, ?> map ? map : null;
-    }
-
-    // ===== 讀取 JSON =====
-
-    private static String readFile(String file) throws IOException {
-        try (InputStream in = new ClassPathResource(file).getInputStream()) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
-    }
-
-    private static Profile toProfile(Map<?, ?> json, String defaultCode) {
-        return new Profile(
-                ProfileLocalizer.text(json.get("id")),
-                ProfileLocalizer.text(json.get("name")),
-                ProfileLocalizer.text(json.get("description")),
-                ProfileLocalizer.readKeywords(json.get("keywords")),
-                ProfileLocalizer.readStopwords(json.get("stopwords")),
-                ProfileLocalizer.text(json.get("queryPrefix")),
-                ProfileLocalizer.text(json.get("querySuffix")),
-                ProfileLocalizer.text(json.get("group")),
-                defaultCode,
-                true);
     }
 }

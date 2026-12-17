@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -58,13 +57,6 @@ public class MyScorer implements ResultScorer {
     private final double notWeight;
     private final double sublinkWeight;   // β
 
-    /** 子網頁分數用預設比重 β = 0.5 */
-    public MyScorer(HtmlKeywordExtractor extractor, LinkTreeBuilder linkTrees,
-                    int minTextLength, double maxPerKeyword, double maxLinkScore, double notWeight) {
-        this(extractor, linkTrees, minTextLength, maxPerKeyword, maxLinkScore, notWeight, 0.5);
-    }
-
-    @Autowired
     public MyScorer(HtmlKeywordExtractor extractor,
                     LinkTreeBuilder linkTrees,
                     @Value("${scoring.t-min:200}") int minTextLength,
@@ -130,7 +122,7 @@ public class MyScorer implements ResultScorer {
         String body = bodyText(r);
         LinkTree tree = linkTrees.build(r.url(), ctx.profile());
         return density(ctx, body) + queryScore(ctx, r.title(), body)
-                + linkScore(ctx, r.url())    // L（樹已經在快取裡）
+                + linkScore(tree)            // L
                 + sublinkScore(ctx, tree);   // S
     }
 
@@ -224,8 +216,8 @@ public class MyScorer implements ResultScorer {
      * 連結樹由 LinkTreeBuilder 建立：BFS 展開同網站連結，最多 2 層；
      * 連結文字或網址含身份關鍵字（正權重）就算相關連結。
      */
-    double linkScore(ScoringContext ctx, String url) {
-        return maxLinkScore * linkTrees.build(url, ctx.profile()).getRelatedRatio();
+    double linkScore(LinkTree tree) {
+        return maxLinkScore * tree.getRelatedRatio();
     }
 
     // ===== S：子網頁分數（sublink）=====

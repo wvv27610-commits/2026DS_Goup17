@@ -20,8 +20,8 @@ import com.example.dsfinal.scoring.SearchQuery;
  *   1. 查詢裡已經有狗狗相關關鍵字（狗狗字典：一般稱呼、犬種，見 SearchService）
  *        → 不再補通用狗字。例：「柴犬」+「狗 領養」→「柴犬 領養」
  *   2. 查詢裡沒有狗狗相關關鍵字（例如「貓」「美容」）
- *        → 使用者的詞加上引號，再補通用狗字。例：「貓」→「"貓" 狗 領養」
- *        → 若字典裡有包含這個詞、更精確的主題詞，就改補該詞。例：「美容」→「"美容" 寵物美容 飼養」
+ *        → 補通用狗字。例：「貓」→「貓 狗 領養」
+ *        → 若字典裡有包含這個詞、更精確的主題詞，就改補該詞。例：「美容」→「美容 寵物美容 飼養」
  *
  * 補上的字只用來縮小搜尋範圍：計分（查詢分數 Q、查詢詞必須出現）只看使用者原本的輸入。
  */
@@ -38,15 +38,6 @@ public final class QueryExpander {
      * @return 身份前綴 + 調整後的使用者輸入 + 調整後的身份附加字（全域前後綴由 SearchService 再加）
      */
     public static String expand(String userQuery, Profile profile, Set<String> genericWords, Set<String> dogWords) {
-        return expand(userQuery, profile, genericWords, dogWords, true);
-    }
-
-    /**
-     * @param quote 沒有狗字時要不要幫查詢詞加引號。加了引號 Google 有時反而 0 筆
-     *              （例如「"壁蝨" "預防" 狗 飼養」），SearchService 會改用 false 再搜一次
-     */
-    public static String expand(String userQuery, Profile profile, Set<String> genericWords, Set<String> dogWords,
-                                boolean quote) {
         SearchQuery parsed = SearchQuery.parse(userQuery);
         List<String> suffix = new ArrayList<>(List.of(profile.querySuffix().trim().split("\\s+")));
         suffix.removeIf(String::isBlank);
@@ -55,9 +46,6 @@ public final class QueryExpander {
         if (hasDogKeyword(userQuery, dogWords, profile.stopwords())) {
             suffix.removeIf(token -> isGeneric(token, genericWords));
         } else {
-            if (quote) {
-                query = quoteSimpleTerms(parsed, query);
-            }
             String topic = preciseTopic(parsed, profile);
             if (topic != null) {
                 replaceGeneric(suffix, genericWords, topic);
@@ -88,24 +76,6 @@ public final class QueryExpander {
             }
         }
         return false;
-    }
-
-    /**
-     * 查詢是單純的幾個詞（沒有 OR、NOT、引號）時，每個詞加上引號；否則照原樣，避免破壞使用者寫的語法。
-     * 例：「貓」→「"貓"」、「貓 美容」→「"貓" "美容"」
-     */
-    static String quoteSimpleTerms(SearchQuery parsed, String query) {
-        if (!parsed.exact().isEmpty() || !parsed.not().isEmpty() || parsed.groups().isEmpty()) {
-            return query;
-        }
-        List<String> quoted = new ArrayList<>();
-        for (List<String> group : parsed.groups()) {
-            if (group.size() != 1) {
-                return query;   // 有 OR 群組
-            }
-            quoted.add("\"" + group.get(0) + "\"");
-        }
-        return String.join(" ", quoted);
     }
 
     /**

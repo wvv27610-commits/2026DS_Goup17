@@ -123,7 +123,7 @@ class LlmCompareServiceTest {
         LinkTreeBuilder trees = new LinkTreeBuilder(web, 2, 30, 3, 256);
         MyScorer my = new MyScorer(web, trees, 200, 3, 2, -3, 0.5);
         SearchService search = new SearchService(List.of(new FakeProvider()), Map.of("my", my), profiles, languages,
-                web, trees, "my", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
+                web, trees, "my", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30, null);
         service = new LlmCompareService(List.of(llm, new OffLlm()), search, profiles, languages, web,
                 new FakeChecker(), 200, 30);
     }

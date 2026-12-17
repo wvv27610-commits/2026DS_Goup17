@@ -129,8 +129,7 @@ public class LinkTreeBuilder {
                     if (childUrl == null || !host.equals(host(childUrl)) || !visited.add(visitKey(childUrl))) {
                         continue;
                     }
-                    LinkNode child = new LinkNode(childUrl, link.text(), node.getDepth() + 1,
-                            matchedKeywords(link, childUrl, dictionary));
+                    LinkNode child = new LinkNode(childUrl, link.text(), node.getDepth() + 1, matchedKeywords(link, childUrl, dictionary));
                     node.addChild(child);
                 }
                 // 還沒到最底層 → 挑 expand-per-page 個子網頁放進 Queue，下一輪下載（內文計分、找下一層）

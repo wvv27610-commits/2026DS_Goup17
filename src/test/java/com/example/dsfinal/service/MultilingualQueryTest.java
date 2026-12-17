@@ -30,7 +30,7 @@ class MultilingualQueryTest {
         profiles = new ProfileRegistry(languages);
         ResultScorer none = (ctx, r) -> 0;
         service = new SearchService(List.of(), Map.of("none", none), profiles, languages, null, null,
-                "none", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30);
+                "none", "", "", "狗,狗狗,犬,dog,dogs", "pet-owner", 5, 2, 8, true, 200, 30, null);
     }
 
     /** 介面是中文，使用者輸入 query，選「寵物主人」：回傳 [偵測到的語言, 實際送出的查詢] */
@@ -54,24 +54,24 @@ class MultilingualQueryTest {
     void thaiUsesThaiSuffix() {
         // 查詢裡已經有狗 → 不補「สุนัข」，只補身份的主題詞
         assertEquals(List.of("th", "สุนัข อาหาร การเลี้ยง"), List.of(searched("สุนัข อาหาร")));
-        // 沒有狗 → 加引號，補更精確的主題詞「อาหารสุนัข」（狗糧）
-        assertEquals(List.of("th", "\"อาหาร\" อาหารสุนัข การเลี้ยง"), List.of(searched("อาหาร")));
-        assertEquals(List.of("th", "\"ท้องเสีย\" สุนัข อาการ"), List.of(searched("ท้องเสีย", "dog-health")));
+        // 沒有狗 → 補更精確的主題詞「อาหารสุนัข」（狗糧）
+        assertEquals(List.of("th", "อาหาร อาหารสุนัข การเลี้ยง"), List.of(searched("อาหาร")));
+        assertEquals(List.of("th", "ท้องเสีย สุนัข อาการ"), List.of(searched("ท้องเสีย", "dog-health")));
     }
 
     @Test
     void russianUsesRussianSuffix() {
         // 「собаки」是「собака」的變化，算已經有狗
         assertEquals(List.of("ru", "корм для собаки уход"), List.of(searched("корм для собаки")));
-        assertEquals(List.of("ru", "\"рвота\" собака симптомы"), List.of(searched("рвота", "dog-health")));
+        assertEquals(List.of("ru", "рвота собака симптомы"), List.of(searched("рвота", "dog-health")));
     }
 
     @Test
     void languagesWithoutProfileTranslationUseTheirOwnDogWord() {
-        assertEquals(List.of("ja", "\"しつけ\" 犬"), List.of(searched("しつけ")));
-        assertEquals(List.of("ko", "\"사료\" 강아지"), List.of(searched("사료")));
+        assertEquals(List.of("ja", "しつけ 犬"), List.of(searched("しつけ")));
+        assertEquals(List.of("ko", "사료 강아지"), List.of(searched("사료")));
         assertEquals(List.of("es", "comida para perro"), List.of(searched("comida para perro")));
-        assertEquals(List.of("vi", "\"thức\" \"ăn\" chó"), List.of(searched("thức ăn")));
+        assertEquals(List.of("vi", "thức ăn chó"), List.of(searched("thức ăn")));
     }
 
     @Test

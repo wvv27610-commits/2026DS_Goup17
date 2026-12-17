@@ -37,7 +37,7 @@ class ScoringRulesTest {
     }
 
     private static MyScorer scorer(Map<String, String> bodies) {
-        return new MyScorer(new FakePages(bodies), null, 200, 3, 2, -3);
+        return new MyScorer(new FakePages(bodies), null, 200, 3, 2, -3, 0.5);
     }
 
     private static SearchResult result(String url, String title) {

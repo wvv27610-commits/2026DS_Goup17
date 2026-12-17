@@ -25,8 +25,8 @@ class QueryExpanderTest {
     }
 
     @Test
-    void queryWithoutDogWordGetsQuotedAndDogAdded() {
-        assertEquals("\"貓\" 狗 飼養", QueryExpander.expand("貓", profile("狗 飼養"), GENERIC, DOG_WORDS));
+    void queryWithoutDogWordAddsDog() {
+        assertEquals("貓 狗 飼養", QueryExpander.expand("貓", profile("狗 飼養"), GENERIC, DOG_WORDS));
     }
 
     @Test
@@ -37,14 +37,14 @@ class QueryExpanderTest {
 
     @Test
     void preciseTopicReplacesDog() {
-        assertEquals("\"美容\" 寵物美容 飼養", QueryExpander.expand("美容", profile("狗 飼養"), GENERIC, DOG_WORDS));
-        assertEquals("\"grooming\" pet grooming", QueryExpander.expand("grooming", profile("dog"), GENERIC, DOG_WORDS));
+        assertEquals("美容 寵物美容 飼養", QueryExpander.expand("美容", profile("狗 飼養"), GENERIC, DOG_WORDS));
+        assertEquals("grooming pet grooming", QueryExpander.expand("grooming", profile("dog"), GENERIC, DOG_WORDS));
     }
 
     @Test
     void stopwordIsNotADogWord() {
         // 「熱狗」是排除詞，不算「狗」，所以還是會補狗
-        assertEquals("\"熱狗\" 狗", QueryExpander.expand("熱狗", profile("狗"), GENERIC, DOG_WORDS));
+        assertEquals("熱狗 狗", QueryExpander.expand("熱狗", profile("狗"), GENERIC, DOG_WORDS));
     }
 
     @Test
@@ -61,13 +61,13 @@ class QueryExpanderTest {
         // 健康身份裡「嘔吐」權重 2，但它不是狗字，所以照樣補狗
         Profile health = new Profile("dog-health", "狗狗健康", "", Map.of("嘔吐", 2.0, "症狀", 3.0),
                 List.of(), "", "狗 症狀", "health", "zh-TW", true);
-        assertEquals("\"嘔吐\" 狗 症狀", QueryExpander.expand("嘔吐", health, GENERIC, DOG_WORDS));
+        assertEquals("嘔吐 狗 症狀", QueryExpander.expand("嘔吐", health, GENERIC, DOG_WORDS));
     }
 
     @Test
     void suffixWithoutGenericWordIsKept() {
         // 「老犬」不是通用狗字，就算查詢有狗字也保留
         assertEquals("柴犬 老犬", QueryExpander.expand("柴犬", profile("老犬"), GENERIC, DOG_WORDS));
-        assertEquals("\"美容\" 老犬", QueryExpander.expand("美容", profile("老犬"), GENERIC, DOG_WORDS));
+        assertEquals("美容 老犬", QueryExpander.expand("美容", profile("老犬"), GENERIC, DOG_WORDS));
     }
 }
