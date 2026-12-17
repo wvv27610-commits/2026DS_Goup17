@@ -405,13 +405,16 @@ public class SearchService {
         Set<String> dictionary = new HashSet<>(profile.keywords().keySet());
         dictionary.addAll(profile.stopwords());
         int keywords = 0;
-        for (Map.Entry<String, Integer> e : KeywordMatcher.count(text, dictionary).entrySet()) {
+        Map<String, Integer> counts = new LinkedHashMap<>();   // 只留正權重的詞，次數多的先放
+        for (Map.Entry<String, Integer> e : KeywordMatcher.count(text, dictionary).entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()).toList()) {
             Double weight = profile.keywords().get(e.getKey());
             if (weight != null && weight > 0) {
                 keywords += e.getValue();
+                counts.put(e.getKey(), e.getValue());
             }
         }
-        return new PageStats(KeywordMatcher.textLength(text), keywords, fromPage);
+        return new PageStats(KeywordMatcher.textLength(text), keywords, fromPage, counts);
     }
 
     // ===== 6. 相關搜尋、相關關鍵字 =====

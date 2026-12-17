@@ -86,7 +86,15 @@ function renderStats(stats) {
     keywords: Number(stats.keywords).toLocaleString(),
     per
   }) + (stats.fromPage ? '' : t('statsSnippetOnly'));
-  return `<div class="stats">${escapeHtml(text)}</div>`;
+  return `<div class="stats">${escapeHtml(text)}</div>${renderKeywordCounts(stats.counts)}`;
+}
+
+/** 每一個身份關鍵字各出現幾次（後端已經照次數排好） */
+function renderKeywordCounts(counts) {
+  const chips = Object.entries(counts || {})
+    .map(([word, n]) => `<span class="keyword-count">${escapeHtml(word)} ×${Number(n)}</span>`)
+    .join('');
+  return chips ? `<div class="keyword-counts">${chips}</div>` : '';
 }
 
 // ===== Stage 4：相關搜尋、相關關鍵字 =====

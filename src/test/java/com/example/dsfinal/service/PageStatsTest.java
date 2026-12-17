@@ -25,6 +25,8 @@ class PageStatsTest {
         // 柴犬、狗、Dogs = 3（貓是負權重不算；熱狗是排除詞，不會被算成狗）
         assertEquals(3, stats.keywords());
         assertEquals(3 * 100.0 / 14, stats.perHundredWords(), 1e-9);
+        // 每一個詞的次數（負權重的貓、排除詞熱狗不列）
+        assertEquals(Map.of("柴犬", 1, "狗", 1, "dog", 1), stats.counts());
     }
 
     @Test
